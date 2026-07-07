@@ -17,6 +17,10 @@ interface SlidePreviewProps {
   font: FontOption;
   compact?: boolean;
   editable?: boolean;
+  /** AI 이미지 덱: 풀블리드 이미지 + 하단 텍스트 오버레이 미리보기 */
+  imageDeckMode?: boolean;
+  /** 이미지 생성 진행 중 — 이미지가 없으면 생성 중 오버레이 표시 */
+  imagePending?: boolean;
   onUpdateSlide?: (
     slideId: string,
     updates: Partial<Pick<GeneratedSlide, "title" | "subtitle" | "bullets">>,
@@ -130,6 +134,8 @@ export function SlidePreview({
   font,
   compact = false,
   editable = false,
+  imageDeckMode = false,
+  imagePending = false,
   onUpdateSlide,
   onDeleteSlide,
 }: SlidePreviewProps) {
@@ -137,6 +143,10 @@ export function SlidePreview({
   const [leftBullets, rightBullets] = splitBullets(bullets);
   const [leftHeading, rightHeading] = getComparisonHeadings(slide.subtitle);
   const variant = getThemeVariant(theme);
+
+  // 이미지가 있거나 생성 중일 때만 이미지 덱 레이아웃(텍스트는 이미지 안에 있으므로 오버레이하지 않음).
+  // 구성안 검토 단계에서는 편집 가능한 테마 레이아웃을 보여준다.
+  const showImageDeckLayout = imageDeckMode && (Boolean(slide.imageData) || imagePending);
 
   const updateBullet = (bulletIndex: number, nextValue: string) => {
     if (!editable || !onUpdateSlide) {
@@ -189,8 +199,64 @@ export function SlidePreview({
       }}
     >
       <div className="pointer-events-none absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.06), transparent 22%)" }} />
-      <ThemeDecorations compact={compact} theme={theme} />
+      {slide.imageData ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            src={slide.imageData}
+          />
+          {!showImageDeckLayout ? (
+            <div className="pointer-events-none absolute inset-0 bg-slate-950/50" />
+          ) : null}
+        </>
+      ) : null}
+      {!showImageDeckLayout ? <ThemeDecorations compact={compact} theme={theme} /> : null}
 
+      {showImageDeckLayout ? (
+        <>
+          <div className={cn("absolute z-10 flex items-center gap-2", compact ? "left-3 top-3" : "left-5 top-5")}>
+            <span
+              className={cn(
+                "rounded-full bg-black/40 font-semibold text-white/90 backdrop-blur-sm",
+                compact ? "px-2 py-0.5 text-[9px]" : "px-3 py-1 text-[11px]",
+              )}
+            >
+              {String(slide.slideNumber).padStart(2, "0")}
+            </span>
+          </div>
+          {onDeleteSlide ? (
+            <button
+              className="absolute right-5 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"
+              onClick={() => onDeleteSlide(slide.id)}
+              title="슬라이드 삭제"
+              type="button"
+            >
+              ×
+            </button>
+          ) : null}
+          {!slide.imageData ? (
+            <div
+              className={cn(
+                "absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-950/85 text-center text-white/85",
+                compact ? "p-3" : "p-8",
+              )}
+            >
+              <span
+                className={cn(
+                  "animate-spin rounded-full border-2 border-white/20 border-t-[#FF8A2E]",
+                  compact ? "h-5 w-5" : "h-8 w-8",
+                )}
+              />
+              <p className={cn("font-medium", compact ? "mt-2 text-xs" : "mt-4 text-base")}>
+                {compact ? "생성 중..." : "ChatGPT가 이 페이지를 그리는 중..."}
+              </p>
+              {!compact ? <p className="mt-1.5 max-w-md text-sm text-white/55">{slide.title}</p> : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
       <div className="relative flex h-full flex-col">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -231,13 +297,26 @@ export function SlidePreview({
         </div>
 
         {slide.type === "title" ? (
-          <div className="flex flex-1 flex-col items-center justify-center text-center">
+          <div className="relative z-10 flex flex-1 flex-col items-center justify-center text-center">
             <div className={cn("mx-auto rounded-full", compact ? "mb-4 h-1.5 w-12" : "mb-6 h-2 w-16")} style={{ background: "var(--slide-accent)" }} />
-            <div className={cn("font-semibold leading-tight", compact ? "max-w-[90%] text-lg" : "max-w-[84%] text-4xl sm:text-5xl")}>
+            <div
+              className={cn(
+                "font-semibold leading-tight",
+                compact ? "max-w-[90%] text-lg" : "max-w-[84%] text-4xl sm:text-5xl",
+                slide.imageData && "text-white drop-shadow",
+              )}
+            >
               {titleNode}
             </div>
             {subtitleNode ? (
-              <div className={cn("mt-4 max-w-[78%] leading-7", compact ? "text-xs" : "text-base sm:text-lg")} style={{ color: "var(--slide-muted)" }}>
+              <div
+                className={cn(
+                  "mt-4 max-w-[78%] leading-7",
+                  compact ? "text-xs" : "text-base sm:text-lg",
+                  slide.imageData ? "text-white/90" : undefined,
+                )}
+                style={slide.imageData ? undefined : { color: "var(--slide-muted)" }}
+              >
                 {subtitleNode}
               </div>
             ) : null}
@@ -336,6 +415,79 @@ export function SlidePreview({
           </div>
         ) : null}
 
+        {slide.type === "image_content" ? (
+          <div className={cn("relative z-10 flex flex-1 gap-4", compact ? "flex-col pt-3" : "flex-row pt-5")}>
+            <div className={cn("flex flex-col", compact ? "w-full" : "w-[46%]")}>
+              <div className={cn("font-semibold leading-tight", compact ? "text-base" : "text-2xl")}>{titleNode}</div>
+              <ul className={cn("mt-4 grid gap-2", compact ? "text-[11px]" : "text-sm")}>
+                {bullets.map((bullet, index) => (
+                  <li key={`${slide.id}-ic-${index}`} className="flex gap-2">
+                    <span style={{ color: "var(--slide-accent)" }}>•</span>
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {slide.imageData ? (
+              <div
+                className={cn("overflow-hidden rounded-[20px] border", compact ? "aspect-video w-full" : "w-[52%]")}
+                style={{ borderColor: "var(--slide-border)" }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img alt="" className="h-full w-full object-cover" src={slide.imageData} />
+              </div>
+            ) : (
+              <div
+                className={cn("flex items-center justify-center rounded-[20px] border border-dashed", compact ? "aspect-video w-full" : "w-[52%]")}
+                style={{ borderColor: "var(--slide-border)", background: "var(--slide-panel)", color: "var(--slide-muted)" }}
+              >
+                <span className="text-xs">이미지 생성 대기</span>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {slide.type === "chart" && slide.chart ? (
+          <div className="relative z-10 flex flex-1 flex-col pt-5">
+            <div className={cn("font-semibold leading-tight", compact ? "text-base" : "text-2xl")}>{titleNode}</div>
+            <div className="mt-6 flex flex-1 items-end gap-2 px-4 pb-4">
+              {slide.chart.labels.map((label, index) => {
+                const max = Math.max(...slide.chart!.values, 1);
+                const height = `${Math.max(12, (slide.chart!.values[index] / max) * 100)}%`;
+                return (
+                  <div key={`${slide.id}-bar-${index}`} className="flex flex-1 flex-col items-center gap-2">
+                    <div className="flex h-32 w-full items-end justify-center">
+                      <div className="w-full max-w-[48px] rounded-t-md" style={{ height, background: "var(--slide-accent)" }} />
+                    </div>
+                    <span className="text-center text-[10px]" style={{ color: "var(--slide-muted)" }}>{label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {slide.type === "kpi" && slide.kpiCards ? (
+          <div className="relative z-10 flex flex-1 flex-col pt-5">
+            <div className={cn("font-semibold leading-tight", compact ? "text-base" : "text-2xl")}>{titleNode}</div>
+            <div className="mt-5 grid flex-1 grid-cols-2 gap-3 lg:grid-cols-3">
+              {slide.kpiCards.map((card, index) => (
+                <div
+                  key={`${slide.id}-kpi-${index}`}
+                  className="rounded-[20px] border p-4"
+                  style={{ background: "var(--slide-panel)", borderColor: "var(--slide-border)" }}
+                >
+                  <p className="text-2xl font-bold" style={{ color: "var(--slide-accent)" }}>{card.value}</p>
+                  <p className="mt-1 text-sm font-semibold">{card.label}</p>
+                  {card.description ? (
+                    <p className="mt-1 text-xs" style={{ color: "var(--slide-muted)" }}>{card.description}</p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {slide.type === "summary" ? (
           <div className="flex flex-1 flex-col pt-6">
             <div className={cn("font-semibold leading-tight", compact ? "max-w-[92%] text-base" : "max-w-[82%] text-3xl sm:text-[2rem]")}>{titleNode}</div>
@@ -384,6 +536,7 @@ export function SlidePreview({
           </div>
         ) : null}
       </div>
+      )}
     </div>
   );
 }

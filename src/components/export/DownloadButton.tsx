@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { ExportPptxRequest, ExportSlideSize, FontOption, GeneratedSlide, ThemeId } from "@/types";
+import type { ExportFormat, ExportPptxRequest, ExportSlideSize, FontOption, GeneratedSlide, ThemeId } from "@/types";
 import { themeOptions } from "@/types";
 
 import { ExportModal } from "./ExportModal";
@@ -13,6 +13,7 @@ interface DownloadButtonProps {
   theme: ThemeId;
   font: FontOption;
   title: string;
+  deckRenderMode?: ExportPptxRequest["deckRenderMode"];
 }
 
 interface ToastState {
@@ -35,12 +36,24 @@ function getDefaultBaseName(title: string) {
   return `${sanitizeBaseName(title)}_HRKIM_PPT`;
 }
 
-function ensurePptxExtension(fileName: string) {
+function ensureExtension(fileName: string, format: ExportFormat) {
   const base = sanitizeBaseName(fileName);
-  return base.toLowerCase().endsWith(".pptx") ? base : `${base}.pptx`;
+  const ext = format === "pdf" ? ".pdf" : ".pptx";
+
+  if (base.toLowerCase().endsWith(ext)) {
+    return base;
+  }
+
+  return `${base.replace(/\.(pptx|pdf)$/i, "")}${ext}`;
 }
 
-export function DownloadButton({ slides, theme, font, title }: DownloadButtonProps) {
+export function DownloadButton({
+  slides,
+  theme,
+  font,
+  title,
+  deckRenderMode = "editable",
+}: DownloadButtonProps) {
   const themeName = themeOptions.find((option) => option.id === theme)?.name ?? theme;
   const defaultBaseName = useMemo(() => getDefaultBaseName(title || "HRKIM_Presentation"), [title]);
 
@@ -48,7 +61,9 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
   const [isDownloading, setIsDownloading] = useState(false);
   const [fileName, setFileName] = useState(defaultBaseName);
   const [slideSize, setSlideSize] = useState<ExportSlideSize>("wide");
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("pptx");
   const [includeNotes, setIncludeNotes] = useState(true);
+  const [embedFonts, setEmbedFonts] = useState(true);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   useEffect(() => {
@@ -72,7 +87,7 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
   };
 
   const handleDownload = async () => {
-    const nextFileName = ensurePptxExtension(fileName || defaultBaseName);
+    const nextFileName = ensureExtension(fileName || defaultBaseName, exportFormat);
     const payload: ExportPptxRequest = {
       slides,
       theme,
@@ -81,13 +96,17 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
       fileName: nextFileName,
       slideSize,
       includeNotes,
+      embedFonts: exportFormat === "pptx" ? embedFonts : undefined,
+      deckRenderMode,
     };
+
+    const endpoint = exportFormat === "pdf" ? "/api/export-pdf" : "/api/export-pptx";
 
     try {
       setIsDownloading(true);
       setToast(null);
 
-      const response = await fetch("/api/export-pptx", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -97,7 +116,7 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
 
       if (!response.ok) {
         const contentType = response.headers.get("content-type") || "";
-        let errorMessage = "PPT 다운로드에 실패했습니다.";
+        let errorMessage = exportFormat === "pdf" ? "PDF 다운로드에 실패했습니다." : "PPT 다운로드에 실패했습니다.";
 
         if (contentType.includes("application/json")) {
           const data = (await response.json()) as { error?: string };
@@ -125,7 +144,7 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
       setIsOpen(false);
       setToast({
         type: "success",
-        message: "PPT를 다운로드했습니다.",
+        message: exportFormat === "pdf" ? "PDF를 다운로드했습니다." : "PPT를 다운로드했습니다.",
       });
     } catch (error) {
       const isNetworkError = error instanceof TypeError;
@@ -150,16 +169,20 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
             다운로드 준비 중...
           </>
         ) : (
-          "PPT 다운로드"
+          "보내기"
         )}
       </Button>
 
       <ExportModal
+        embedFonts={embedFonts}
+        exportFormat={exportFormat}
         fileName={fileName}
         includeNotes={includeNotes}
         isDownloading={isDownloading}
         onClose={() => setIsOpen(false)}
         onConfirm={handleDownload}
+        onEmbedFontsChange={setEmbedFonts}
+        onExportFormatChange={setExportFormat}
         onFileNameChange={setFileName}
         onIncludeNotesChange={setIncludeNotes}
         onSlideSizeChange={setSlideSize}
@@ -170,7 +193,7 @@ export function DownloadButton({ slides, theme, font, title }: DownloadButtonPro
       />
 
       {toast ? (
-        <div className="fixed bottom-5 right-5 z-[60] max-w-sm rounded-[22px] border border-slate-200 bg-white px-4 py-3 shadow-[0_24px_60px_-28px_rgba(15,23,42,0.4)]">
+        <div className="fixed bottom-5 right-5 z-[60] max-w-sm rounded-xl border border-hairline bg-white px-4 py-3 shadow-[0_24px_60px_-28px_rgba(21,24,29,0.4)]">
           <div className="flex items-start gap-3">
             <span
               className={`mt-0.5 h-2.5 w-2.5 rounded-full ${

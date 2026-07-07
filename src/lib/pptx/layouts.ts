@@ -1,6 +1,6 @@
 ﻿import type PptxGenJS from "pptxgenjs";
 
-import type { ExportSlideSize, GeneratedSlide } from "@/types";
+import type { ExportSlideSize, GeneratedSlide, DeckRenderMode } from "@/types";
 
 import type { PptThemeDefinition } from "./themes";
 
@@ -19,6 +19,8 @@ interface RenderSlideOptions {
   theme: PptThemeDefinition;
   fontFace: string;
   size: SlideSizePreset;
+  pptx: PptxGenJS;
+  deckRenderMode?: DeckRenderMode;
 }
 
 interface BulletListOptions {
@@ -73,7 +75,7 @@ function getComparisonHeadings(slide: GeneratedSlide) {
     }
   }
 
-  return ["愿??A", "愿??B"] as const;
+  return ["Before", "After"] as const;
 }
 
 function splitBullets(bullets: string[]) {
@@ -82,7 +84,7 @@ function splitBullets(bullets: string[]) {
 }
 
 function drawFooterLabel(slide: Slide, theme: PptThemeDefinition, fontFace: string, size: SlideSizePreset) {
-  slide.addText("HRKIM PPT", {
+  slide.addText("SlideForge", {
     x: 0.7,
     y: size.height - 0.42,
     w: 1.25,
@@ -320,7 +322,28 @@ function drawVariantBackdrop(slide: Slide, theme: PptThemeDefinition, size: Slid
 }
 
 function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
-  drawVariantBackdrop(slide, theme, size);
+  if (data.imageData) {
+    slide.addImage({
+      data: data.imageData,
+      x: 0,
+      y: 0,
+      w: size.width,
+      h: size.height,
+      sizing: { type: "cover", w: size.width, h: size.height },
+    });
+
+    slide.addShape("rect", {
+      x: 0,
+      y: 0,
+      w: size.width,
+      h: size.height,
+      fill: { color: "0B1B33", transparency: 45 },
+      line: { color: "0B1B33", transparency: 100 },
+    });
+  } else {
+    drawVariantBackdrop(slide, theme, size);
+  }
+
   drawFooterLabel(slide, theme, fontFace, size);
 
   slide.addShape("roundRect", {
@@ -333,6 +356,8 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
     line: { color: theme.accent, transparency: 100 },
   });
 
+  const titleColor = data.imageData ? "FFFFFF" : theme.text;
+
   slide.addText(data.title, {
     x: 1.05,
     y: 2.0,
@@ -340,7 +365,7 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
     h: 1.22,
     align: "center",
     bold: true,
-    color: theme.text,
+    color: titleColor,
     fontFace,
     fontSize: 44,
     fit: "shrink",
@@ -354,8 +379,8 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
     w: size.width - 2.9,
     h: 0.72,
     align: "center",
-    color: theme.text,
-    transparency: 30,
+    color: titleColor,
+    transparency: data.imageData ? 10 : 30,
     fontFace,
     fontSize: 20,
     fit: "shrink",
@@ -683,7 +708,265 @@ function drawSummarySlide({ slide, data, theme, fontFace, size }: RenderSlideOpt
   });
 }
 
+function drawSlideHeader(
+  slide: Slide,
+  data: GeneratedSlide,
+  theme: PptThemeDefinition,
+  fontFace: string,
+  size: SlideSizePreset,
+) {
+  slide.addText(data.title, {
+    x: 0.86,
+    y: 0.82,
+    w: size.width - 1.72,
+    h: 0.52,
+    fontFace,
+    fontSize: 28,
+    bold: true,
+    color: theme.text,
+    margin: 0,
+    fit: "shrink",
+  });
+
+  slide.addShape("rect", {
+    x: 0.86,
+    y: 1.38,
+    w: 1.6,
+    h: 0.06,
+    fill: { color: theme.accent },
+    line: { color: theme.accent, transparency: 100 },
+  });
+
+  if (data.subtitle?.trim()) {
+    slide.addText(data.subtitle, {
+      x: 0.86,
+      y: 1.56,
+      w: size.width - 1.72,
+      h: 0.28,
+      fontFace,
+      fontSize: 12,
+      color: theme.muted,
+      margin: 0,
+      fit: "shrink",
+    });
+  }
+}
+
+function drawImageContentSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
+  const textWidth = data.imageData ? size.width * 0.46 : size.width - 1.72;
+  const imageX = size.width * 0.52;
+  const imageW = size.width - imageX - 0.7;
+
+  drawVariantBackdrop(slide, theme, size);
+  drawFooterLabel(slide, theme, fontFace, size);
+  drawSlideHeader(slide, data, theme, fontFace, size);
+
+  const bulletCount = Math.max(data.bullets.length, 1);
+  const bulletFontSize = bulletCount >= 4 ? 14 : 15.5;
+  const panelY = data.subtitle?.trim() ? 1.98 : 1.78;
+
+  addPanel(slide, theme, 0.86, panelY, textWidth, size.height - panelY - 0.7, 2);
+
+  addBulletList({
+    slide,
+    bullets: data.bullets,
+    x: 1.08,
+    y: panelY + 0.3,
+    width: textWidth - 0.44,
+    fontFace,
+    fontSize: bulletFontSize,
+    lineHeight: 0.82,
+    markerSize: 0.11,
+    markerColor: theme.accent,
+    textColor: theme.text,
+  });
+
+  if (data.imageData) {
+    slide.addShape("roundRect", {
+      x: imageX,
+      y: 1.55,
+      w: imageW,
+      h: size.height - 2.35,
+      rectRadius: 0.08,
+      fill: { color: theme.panel },
+      line: { color: theme.border, width: 0.8 },
+    });
+
+    slide.addImage({
+      data: data.imageData,
+      x: imageX + 0.08,
+      y: 1.63,
+      w: imageW - 0.16,
+      h: size.height - 2.51,
+      sizing: { type: "cover", w: imageW - 0.16, h: size.height - 2.51 },
+    });
+  }
+}
+
+function mapChartType(pptx: PptxGenJS, chartType: string) {
+  switch (chartType) {
+    case "line":
+      return pptx.ChartType.line;
+    case "pie":
+      return pptx.ChartType.pie;
+    case "doughnut":
+      return pptx.ChartType.doughnut;
+    case "bar":
+    default:
+      return pptx.ChartType.bar;
+  }
+}
+
+function drawChartSlide({ slide, data, theme, fontFace, size, pptx }: RenderSlideOptions) {
+  drawVariantBackdrop(slide, theme, size);
+  drawFooterLabel(slide, theme, fontFace, size);
+  drawSlideHeader(slide, data, theme, fontFace, size);
+
+  if (data.chart && data.chart.labels.length > 0) {
+    slide.addChart(
+      mapChartType(pptx, data.chart.chartType),
+      [
+        {
+          name: data.title,
+          labels: data.chart.labels,
+          values: data.chart.values,
+        },
+      ],
+      {
+        x: 0.9,
+        y: 2.0,
+        w: size.width - 1.8,
+        h: size.height - 2.8,
+        showLegend: true,
+        legendPos: "b",
+        showTitle: false,
+        chartColors: [theme.accent, theme.backgroundAlt, theme.muted],
+        valAxisLabelColor: theme.muted,
+        catAxisLabelColor: theme.muted,
+      },
+    );
+  } else if (data.bullets.length > 0) {
+    addPanel(slide, theme, 0.86, 1.9, size.width - 1.72, size.height - 2.6, 2);
+    addBulletList({
+      slide,
+      bullets: data.bullets,
+      x: 1.08,
+      y: 2.2,
+      width: size.width - 2.2,
+      fontFace,
+      fontSize: 15,
+      lineHeight: 0.9,
+      markerSize: 0.12,
+      markerColor: theme.accent,
+      textColor: theme.text,
+    });
+  }
+}
+
+function drawKpiSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
+  const cards = data.kpiCards ?? [];
+  const count = Math.max(cards.length, 1);
+  const columns = count <= 3 ? count : count <= 4 ? 2 : 3;
+  const rows = Math.ceil(count / columns);
+  const gap = 0.28;
+  const panelW = (size.width - 1.72 - gap * (columns - 1)) / columns;
+  const panelH = (size.height - 2.5 - gap * (rows - 1)) / rows;
+
+  drawVariantBackdrop(slide, theme, size);
+  drawFooterLabel(slide, theme, fontFace, size);
+  drawSlideHeader(slide, data, theme, fontFace, size);
+
+  cards.forEach((card, index) => {
+    const col = index % columns;
+    const row = Math.floor(index / columns);
+    const x = 0.86 + col * (panelW + gap);
+    const y = 1.95 + row * (panelH + gap);
+
+    addPanel(slide, theme, x, y, panelW, panelH, 2);
+
+    slide.addText(card.value, {
+      x: x + 0.2,
+      y: y + 0.22,
+      w: panelW - 0.4,
+      h: 0.55,
+      fontFace,
+      fontSize: 28,
+      bold: true,
+      color: theme.accent,
+      margin: 0,
+      fit: "shrink",
+    });
+
+    slide.addText(card.label, {
+      x: x + 0.2,
+      y: y + 0.82,
+      w: panelW - 0.4,
+      h: 0.3,
+      fontFace,
+      fontSize: 14,
+      bold: true,
+      color: theme.text,
+      margin: 0,
+      fit: "shrink",
+    });
+
+    if (card.description?.trim()) {
+      slide.addText(card.description, {
+        x: x + 0.2,
+        y: y + 1.18,
+        w: panelW - 0.4,
+        h: panelH - 1.35,
+        fontFace,
+        fontSize: 11,
+        color: theme.muted,
+        margin: 0,
+        fit: "shrink",
+      });
+    }
+  });
+}
+
+function drawImageDeckSlide({ slide, data, size }: RenderSlideOptions) {
+  if (data.imageData) {
+    slide.addImage({
+      data: data.imageData,
+      x: 0,
+      y: 0,
+      w: size.width,
+      h: size.height,
+      sizing: { type: "cover", w: size.width, h: size.height },
+    });
+    return;
+  }
+
+  slide.addShape("rect", {
+    x: 0,
+    y: 0,
+    w: size.width,
+    h: size.height,
+    fill: { color: "0F172A" },
+    line: { color: "0F172A", transparency: 100 },
+  });
+
+  slide.addText("이미지 생성 실패 — 재생성 버튼을 눌러 주세요", {
+    x: 0.75,
+    y: size.height / 2 - 0.3,
+    w: size.width - 1.5,
+    h: 0.6,
+    color: "94A3B8",
+    fontFace: "Arial",
+    fontSize: 16,
+    align: "center",
+    margin: 0,
+  });
+}
+
 export function renderSlideLayout(options: RenderSlideOptions) {
+  if (options.deckRenderMode === "image-deck" && options.data.imageData) {
+    drawImageDeckSlide(options);
+    return;
+  }
+
   switch (options.data.type) {
     case "title":
       drawTitleSlide(options);
@@ -696,6 +979,15 @@ export function renderSlideLayout(options: RenderSlideOptions) {
       return;
     case "summary":
       drawSummarySlide(options);
+      return;
+    case "image_content":
+      drawImageContentSlide(options);
+      return;
+    case "chart":
+      drawChartSlide(options);
+      return;
+    case "kpi":
+      drawKpiSlide(options);
       return;
     case "content":
     default:

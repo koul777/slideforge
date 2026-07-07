@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke-e2e.mjs",
+    "e2e:openai": "node scripts/e2e-openai.mjs",
+    "e2e:full": "node scripts/e2e-full.mjs",
+    "e2e:ui": "playwright test",
+    "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -14,14 +19,19 @@
     "@dnd-kit/utilities": "^3.2.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
+    "idb-keyval": "^6.2.6",
+    "jszip": "^3.10.1",
     "next": "^14.2.0",
+    "pdf-lib": "^1.17.1",
     "pptxgenjs": "^4.0.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "tailwind-merge": "^2.3.0",
+    "youtube-transcript": "^1.3.1",
     "zustand": "^4.5.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.61.1",
     "@types/node": "^20.12.7",
     "@types/react": "^18.2.66",
     "@types/react-dom": "^18.2.22",

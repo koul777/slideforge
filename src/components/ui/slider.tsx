@@ -30,7 +30,7 @@ export function Slider({
       onChange={(event) => onValueChange(Number(event.target.value))}
       step={step}
       style={{
-        background: `linear-gradient(to right, rgb(15 23 42) 0%, rgb(15 23 42) ${percentage}%, rgb(226 232 240) ${percentage}%, rgb(226 232 240) 100%)`,
+        background: `linear-gradient(to right, #F4581C 0%, #FF8A2E ${percentage}%, #ECE9E2 ${percentage}%, #ECE9E2 100%)`,
       }}
       type="range"
       value={value}

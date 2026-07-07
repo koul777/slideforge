@@ -3,7 +3,9 @@
 import type { ExportPptxRequest, ExportSlideSize } from "@/types";
 
 import { renderSlideLayout, slideSizePresets } from "./layouts";
-import { getPptFallbackFontFace, getPptTheme } from "./themes";
+import { resolvePptFont } from "./font-embed";
+import { embedFontInPptxBuffer } from "./font-zip-embed";
+import { getPptTheme } from "./themes";
 
 function normalizeOutputToBuffer(output: string | ArrayBuffer | Blob | Uint8Array) {
   if (output instanceof Uint8Array) {
@@ -93,20 +95,22 @@ export async function generatePptxBuffer({
   title,
   slideSize = "wide",
   includeNotes = true,
+  embedFonts = true,
+  deckRenderMode = "editable",
 }: ExportPptxRequest) {
   const pptx = new PptxGenJS();
-  const fontFace = getPptFallbackFontFace(font);
+  const { fontFace: resolvedFontFace } = resolvePptFont(font, embedFonts);
   const size = slideSizePresets[slideSize];
   const masterName = getMasterName(themeId, slideSize);
 
   pptx.layout = size.layout;
-  pptx.author = "HRKIM PPT 생성기";
-  pptx.company = "HRKIM PPT 생성기";
+  pptx.author = "SlideForge";
+  pptx.company = "SlideForge";
   pptx.subject = title;
   pptx.title = title;
   pptx.theme = {
-    headFontFace: fontFace,
-    bodyFontFace: fontFace,
+    headFontFace: resolvedFontFace,
+    bodyFontFace: resolvedFontFace,
   };
 
   defineThemeMaster(pptx, themeId, slideSize);
@@ -118,8 +122,10 @@ export async function generatePptxBuffer({
       slide,
       data: slideData,
       theme: getPptTheme(themeId),
-      fontFace,
+      fontFace: resolvedFontFace,
       size,
+      pptx,
+      deckRenderMode,
     });
 
     if (includeNotes && slideData.notes.trim()) {
@@ -132,5 +138,15 @@ export async function generatePptxBuffer({
     compression: true,
   });
 
-  return normalizeOutputToBuffer(output);
+  let buffer = normalizeOutputToBuffer(output);
+
+  if (embedFonts) {
+    const embedded = await embedFontInPptxBuffer(buffer, font);
+
+    if (embedded.embedded) {
+      buffer = Buffer.from(embedded.buffer);
+    }
+  }
+
+  return buffer;
 }

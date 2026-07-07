@@ -4,6 +4,18 @@ export type InputMode = "ai-generate" | "direct-text";
 
 export type Tone = "business" | "casual" | "academic" | "minimal";
 
+/** 발표자 슬라이드 vs 상세 덱 */
+export type DeckFormat = "presenter" | "detailed";
+
+/** 비주얼 스타일 프리셋 */
+export type VisualStyle = "professional" | "creative" | "bold-playful" | "minimal";
+
+/** 빠른 생성 vs 아웃라인 승인 후 생성 */
+export type GenerationMode = "quick" | "guide";
+
+/** editable=네이티브 텍스트·차트 / image-deck=ChatGPT 이미지 풀슬라이드+텍스트 오버레이 */
+export type DeckRenderMode = "editable" | "image-deck";
+
 export type ThemeId =
   | "modern-dark"
   | "clean-white"
@@ -14,9 +26,41 @@ export type ThemeId =
 
 export type FontOption = "Pretendard" | "Noto Sans KR" | "IBM Plex Sans KR";
 
-export type SlideType = "title" | "content" | "section" | "comparison" | "summary";
+export type SlideType =
+  | "title"
+  | "content"
+  | "section"
+  | "comparison"
+  | "summary"
+  | "image_content"
+  | "chart"
+  | "kpi";
+
+export interface OutlineSlide {
+  slideNumber: number;
+  type: SlideType;
+  title: string;
+  summary: string;
+}
+
+export type ChartType = "bar" | "line" | "pie" | "doughnut";
+
+export interface ChartSpec {
+  chartType: ChartType;
+  labels: string[];
+  values: number[];
+  unit?: string;
+}
+
+export interface KpiCard {
+  value: string;
+  label: string;
+  description?: string;
+}
 
 export type ExportSlideSize = "wide" | "standard";
+
+export type ExportFormat = "pptx" | "pdf";
 
 export type ThemeStyleVariant =
   | "focus"
@@ -34,6 +78,10 @@ export interface GeneratedSlide {
   subtitle?: string;
   bullets: string[];
   notes: string;
+  imagePrompt?: string;
+  imageData?: string;
+  chart?: ChartSpec;
+  kpiCards?: KpiCard[];
 }
 
 export interface AISlide {
@@ -43,6 +91,11 @@ export interface AISlide {
   subtitle?: string;
   bullets?: string[];
   notes?: string;
+  imagePrompt?: string;
+  chartType?: ChartType | "none";
+  chartLabels?: string[];
+  chartValues?: number[];
+  kpiCards?: KpiCard[];
 }
 
 export interface GenerateSlidesRequest {
@@ -54,6 +107,28 @@ export interface GenerateSlidesRequest {
   content: string;
   theme: ThemeId;
   font: FontOption;
+  deckFormat?: DeckFormat;
+  visualStyle?: VisualStyle;
+  generationMode?: GenerationMode;
+  deckRenderMode?: DeckRenderMode;
+  stylePrompt?: string;
+  approvedOutline?: OutlineSlide[];
+}
+
+export interface GenerateOutlineRequest {
+  inputMode: InputMode;
+  title: string;
+  purpose: string;
+  tone: Tone;
+  slideCount: number;
+  content: string;
+  deckFormat?: DeckFormat;
+  visualStyle?: VisualStyle;
+  stylePrompt?: string;
+}
+
+export interface GenerateOutlineResponse {
+  outline: OutlineSlide[];
 }
 
 export interface GenerateSlidesResponse {
@@ -68,6 +143,8 @@ export interface ExportPptxRequest {
   fileName?: string;
   slideSize?: ExportSlideSize;
   includeNotes?: boolean;
+  embedFonts?: boolean;
+  deckRenderMode?: DeckRenderMode;
 }
 
 export interface SlideWizardData {
@@ -78,11 +155,28 @@ export interface SlideWizardData {
   tone: Tone;
   slideCount: number;
   content: string;
+  /** YouTube 등 외부 소스 URL (자막 추출용) */
+  sourceUrl: string;
   theme: ThemeId;
   font: FontOption;
+  deckFormat: DeckFormat;
+  visualStyle: VisualStyle;
+  generationMode: GenerationMode;
+  deckRenderMode: DeckRenderMode;
+  stylePrompt: string;
+  /** 브랜드 Skill 프리셋 ID (builtin 또는 upload-*) */
+  brandPresetId: string | null;
+  outline: OutlineSlide[];
+  outlineApproved: boolean;
   slides: GeneratedSlide[];
   selectedSlideIndex: number;
   isGenerating: boolean;
+}
+
+export interface FactCheckResult {
+  warnings: string[];
+  suggestions: string[];
+  confidence: "high" | "medium" | "low";
 }
 
 export interface ThemeOption {
@@ -104,8 +198,8 @@ export interface ThemeOption {
 export const stepLabels: Array<{ step: SlideStep; label: string; caption: string }> = [
   { step: 1, label: "기본 설정", caption: "모드와 주제" },
   { step: 2, label: "콘텐츠 설정", caption: "AI 생성 / 직접 입력" },
-  { step: 3, label: "디자인 선택", caption: "테마와 폰트" },
-  { step: 4, label: "편집 및 다운로드", caption: "생성 결과 검토" },
+  { step: 3, label: "스타일 설정", caption: "프롬프트 또는 테마" },
+  { step: 4, label: "편집 및 다운로드", caption: "프롬프트·이미지·내보내기" },
 ];
 
 export const inputModeLabels: Record<InputMode, string> = {
@@ -125,13 +219,71 @@ export const toneLabels: Record<Tone, string> = {
   minimal: "미니멀",
 };
 
+export const deckFormatLabels: Record<DeckFormat, string> = {
+  presenter: "발표자 슬라이드",
+  detailed: "상세 덱",
+};
+
+export const deckFormatDescriptions: Record<DeckFormat, string> = {
+  presenter: "텍스트 최소, 비주얼 중심. 말하면서 보여줄 발표용.",
+  detailed: "bullet·설명이 풍부한 독립 문서형 슬라이드.",
+};
+
+export const visualStyleLabels: Record<VisualStyle, string> = {
+  professional: "프로페셔널",
+  creative: "크리에이티브",
+  "bold-playful": "볼드·플레이풀",
+  minimal: "미니멀 비주얼",
+};
+
+export const visualStyleDescriptions: Record<VisualStyle, string> = {
+  professional: "코퍼레이트·임원 보고용 정제된 일러스트.",
+  creative: "풀비주얼·포스터형 슬라이드, 에디토리얼 아트 디렉션.",
+  "bold-playful": "선명한 컬러·에너지 있는 교육·피치용.",
+  minimal: "여백·선·기하학 위주의 절제된 비주얼.",
+};
+
+export const generationModeLabels: Record<GenerationMode, string> = {
+  quick: "빠른 생성",
+  guide: "가이드 모드",
+};
+
+export const generationModeDescriptions: Record<GenerationMode, string> = {
+  quick: "한 번에 전체 슬라이드를 생성합니다.",
+  guide: "아웃라인을 먼저 보여주고 승인 후 슬라이드를 만듭니다.",
+};
+
+export const deckRenderModeLabels: Record<DeckRenderMode, string> = {
+  editable: "편집형 PPT",
+  "image-deck": "AI 이미지 덱",
+};
+
+export const deckRenderModeDescriptions: Record<DeckRenderMode, string> = {
+  editable: "텍스트·차트·KPI를 PowerPoint에서 직접 편집할 수 있는 구조형 슬라이드.",
+  "image-deck":
+    "ChatGPT 이미지가 슬라이드 디자인과 텍스트를 직접 작성하고, 생성 후 앱에 텍스트를 가져옵니다.",
+};
+
 export const slideTypeLabels: Record<SlideType, string> = {
   title: "타이틀",
   content: "콘텐츠",
   section: "섹션",
   comparison: "비교",
   summary: "요약",
+  image_content: "이미지+텍스트",
+  chart: "차트",
+  kpi: "KPI",
 };
+
+export const exportFormatLabels: Record<ExportFormat, string> = {
+  pptx: "PowerPoint (.pptx)",
+  pdf: "PDF (.pdf)",
+};
+
+export const exportFormatOptions: Array<{ value: ExportFormat; label: string }> = [
+  { value: "pptx", label: "PowerPoint (.pptx)" },
+  { value: "pdf", label: "PDF (.pdf)" },
+];
 
 export const exportSlideSizeLabels: Record<ExportSlideSize, string> = {
   wide: "와이드스크린 16:9",

@@ -26,6 +26,25 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        ink: {
+          DEFAULT: "#171A20",
+          950: "#0F1216",
+          900: "#12151B",
+          800: "#1A1E26",
+          700: "#242A35",
+        },
+        paper: {
+          DEFAULT: "#F6F5F1",
+          soft: "#EFEDE7",
+        },
+        hairline: "#E6E3DB",
+        ember: {
+          DEFAULT: "#F4581C",
+          bright: "#FF6D2E",
+          soft: "#FF9E2C",
+          tint: "#FFF3EC",
+          line: "#FFD9C4",
+        },
       },
       borderRadius: {
         xl: "1rem",

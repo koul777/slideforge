@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { exportSlideSizeOptions, type ExportSlideSize } from "@/types";
+import { exportFormatOptions, exportSlideSizeOptions, type ExportFormat, type ExportSlideSize } from "@/types";
 
 interface ExportModalProps {
   open: boolean;
@@ -15,12 +15,16 @@ interface ExportModalProps {
   themeName: string;
   isDownloading: boolean;
   slideSize: ExportSlideSize;
+  exportFormat: ExportFormat;
   includeNotes: boolean;
+  embedFonts: boolean;
   onClose: () => void;
   onConfirm: () => void;
   onFileNameChange: (value: string) => void;
   onSlideSizeChange: (value: ExportSlideSize) => void;
+  onExportFormatChange: (value: ExportFormat) => void;
   onIncludeNotesChange: (value: boolean) => void;
+  onEmbedFontsChange: (value: boolean) => void;
 }
 
 export function ExportModal({
@@ -30,12 +34,16 @@ export function ExportModal({
   themeName,
   isDownloading,
   slideSize,
+  exportFormat,
   includeNotes,
+  embedFonts,
   onClose,
   onConfirm,
   onFileNameChange,
   onSlideSizeChange,
+  onExportFormatChange,
   onIncludeNotesChange,
+  onEmbedFontsChange,
 }: ExportModalProps) {
   useEffect(() => {
     if (!open) {
@@ -72,9 +80,9 @@ export function ExportModal({
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.28em] text-slate-400">Export Workspace</p>
-              <h3 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">PPT 다운로드 옵션</h3>
+              <h3 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">보내기 옵션</h3>
               <p className="mt-3 max-w-xl text-sm leading-6 text-slate-500">
-                파일명, 슬라이드 크기, 발표자 노트 포함 여부를 정한 뒤 현재 편집 상태 그대로 PPT를 내려받습니다.
+                PowerPoint 또는 PDF로 현재 편집 상태를 내려받습니다. PPTX는 차트·이미지 편집에, PDF는 공유·인쇄에 적합합니다.
               </p>
             </div>
 
@@ -114,18 +122,49 @@ export function ExportModal({
                 placeholder="예: 생성형_AI_트렌드_HRKIM_PPT"
                 value={fileName}
               />
-              <p className="text-xs leading-5 text-slate-500">확장자는 자동으로 `.pptx`가 붙습니다.</p>
+              <p className="text-xs leading-5 text-slate-500">
+                확장자는 {exportFormat === "pdf" ? "`.pdf`" : "`.pptx`"}가 자동으로 붙습니다.
+              </p>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="export-slide-size">슬라이드 크기</Label>
+              <Label htmlFor="export-format">파일 형식</Label>
               <Select
-                id="export-slide-size"
-                onValueChange={(value) => onSlideSizeChange(value as ExportSlideSize)}
-                options={exportSlideSizeOptions}
-                value={slideSize}
+                id="export-format"
+                onValueChange={(value) => onExportFormatChange(value as ExportFormat)}
+                options={exportFormatOptions}
+                value={exportFormat}
               />
             </div>
+
+            {exportFormat === "pptx" ? (
+              <div className="space-y-2">
+                <Label htmlFor="export-slide-size">슬라이드 크기</Label>
+                <Select
+                  id="export-slide-size"
+                  onValueChange={(value) => onSlideSizeChange(value as ExportSlideSize)}
+                  options={exportSlideSizeOptions}
+                  value={slideSize}
+                />
+              </div>
+            ) : null}
+
+            {exportFormat === "pptx" ? (
+              <label className="flex items-start gap-3 rounded-[24px] border border-slate-200 bg-slate-50/80 px-4 py-4 text-sm text-slate-700">
+                <input
+                  checked={embedFonts}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-950 focus:ring-slate-950/20"
+                  onChange={(event) => onEmbedFontsChange(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>
+                  폰트 임베딩 시도
+                  <span className="mt-1 block text-xs leading-5 text-slate-500">
+                    `public/fonts`에 OTF가 있으면 PPT에 서체를 포함합니다. 없으면 시스템 폰트 이름만 지정됩니다.
+                  </span>
+                </span>
+              </label>
+            ) : null}
 
             <label className="flex items-start gap-3 rounded-[24px] border border-slate-200 bg-slate-50/80 px-4 py-4 text-sm text-slate-700">
               <input

@@ -1,0 +1,7 @@
+{
+  "name": "팀 브랜드 예시",
+  "description": "SlideForge 브랜드 Skill JSON 업로드 샘플",
+  "theme": "corporate-navy",
+  "visualStyle": "professional",
+  "stylePrompt": "임원 보고용. 수치는 원문 근거만. bullet 3개 이하, 결론형 액션 타이틀."
+}

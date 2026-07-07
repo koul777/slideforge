@@ -3,6 +3,8 @@ node_modules
 out
 .env*
 !.env.example
+.cursor
+test-results
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

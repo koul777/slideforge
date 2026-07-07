@@ -1,10 +1,12 @@
-﻿import type { AISlide, GeneratedSlide, SlideType } from "@/types";
+﻿import type { AISlide, ChartSpec, GeneratedSlide, KpiCard, SlideType } from "@/types";
 
 interface NormalizeOptions {
   title: string;
   purpose: string;
   slideCount: number;
   content: string;
+  /** AI 이미지 덱: 주제 힌트만, bullet 자동 채우기 안 함 */
+  blueprintOnly?: boolean;
 }
 
 function createSlideId() {
@@ -29,14 +31,69 @@ function normalizeBullets(value: unknown, fallbackPool: string[]) {
       .map((item) => normalizeText(item))
       .map(stripLeadingMarker)
       .filter(Boolean)
-      .slice(0, 10);
+      .slice(0, 16);
 
     if (bullets.length > 0) {
       return bullets;
     }
   }
 
-  return fallbackPool.slice(0, 4);
+  return fallbackPool.slice(0, 8);
+}
+
+function normalizeChart(slide: AISlide | GeneratedSlide): ChartSpec | undefined {
+  if ("chart" in slide && slide.chart && slide.chart.labels.length > 0) {
+    return slide.chart;
+  }
+
+  const aiSlide = slide as AISlide;
+  const chartType = aiSlide.chartType;
+
+  if (!chartType || chartType === "none") {
+    return undefined;
+  }
+
+  const labels = Array.isArray(aiSlide.chartLabels)
+    ? aiSlide.chartLabels.map((label) => normalizeText(label)).filter(Boolean)
+    : [];
+  const values = Array.isArray(aiSlide.chartValues)
+    ? aiSlide.chartValues.filter((value) => typeof value === "number" && Number.isFinite(value))
+    : [];
+
+  if (labels.length === 0 || values.length === 0) {
+    return undefined;
+  }
+
+  const length = Math.min(labels.length, values.length);
+
+  return {
+    chartType: chartType as ChartSpec["chartType"],
+    labels: labels.slice(0, length),
+    values: values.slice(0, length),
+  };
+}
+
+function normalizeKpiCards(slide: AISlide | GeneratedSlide): KpiCard[] | undefined {
+  if ("kpiCards" in slide && Array.isArray(slide.kpiCards) && slide.kpiCards.length > 0) {
+    return slide.kpiCards
+      .map((card) => ({
+        value: normalizeText(card.value),
+        label: normalizeText(card.label),
+        description: normalizeText(card.description),
+      }))
+      .filter((card) => card.value && card.label);
+  }
+
+  return undefined;
+}
+
+function normalizeImagePrompt(slide: AISlide | GeneratedSlide) {
+  if ("imagePrompt" in slide && typeof slide.imagePrompt === "string") {
+    const prompt = slide.imagePrompt.trim();
+    return prompt || undefined;
+  }
+
+  return undefined;
 }
 
 function createBulletPool(title: string, content: string, purpose: string) {
@@ -65,8 +122,8 @@ function createFallbackSlide(
 ): Omit<GeneratedSlide, "id"> {
   const isFirst = index === 0;
   const isLast = index === slideCount - 1;
-  const bulletStart = Math.min(index * 2, Math.max(bulletPool.length - 2, 0));
-  const fallbackBullets = bulletPool.slice(bulletStart, bulletStart + 3);
+  const bulletStart = Math.min(index * 3, Math.max(bulletPool.length - 3, 0));
+  const fallbackBullets = bulletPool.slice(bulletStart, bulletStart + 6);
 
   if (isFirst) {
     return {
@@ -85,7 +142,7 @@ function createFallbackSlide(
       type: "summary",
       title: "핵심 요약",
       subtitle: "마무리 정리",
-      bullets: fallbackBullets.length > 0 ? fallbackBullets : bulletPool.slice(0, 3),
+      bullets: fallbackBullets.length > 0 ? fallbackBullets : bulletPool.slice(0, 6),
       notes: "핵심 포인트를 다시 정리하고 다음 액션이나 결론으로 연결합니다.",
     };
   }
@@ -103,11 +160,15 @@ function createFallbackSlide(
 function getMaxBulletCount(type: SlideType) {
   switch (type) {
     case "comparison":
-      return 4;
+      return 10;
     case "summary":
-      return 4;
+      return 10;
     case "content":
-      return 4;
+    case "image_content":
+      return 12;
+    case "chart":
+    case "kpi":
+      return 0;
     case "title":
     case "section":
     default:
@@ -133,8 +194,8 @@ function splitDenseSlides(slides: GeneratedSlide[]) {
       return [slide];
     }
 
-    const longBulletExists = slide.bullets.some((bullet) => bullet.length > 48);
-    const chunkSize = longBulletExists ? Math.min(3, maxBullets) : maxBullets;
+    const longBulletExists = slide.bullets.some((bullet) => bullet.length > 120);
+    const chunkSize = longBulletExists ? Math.min(6, maxBullets) : maxBullets;
     const chunks = chunkArray(slide.bullets, chunkSize);
 
     return chunks.map((chunk, chunkIndex) => ({
@@ -164,7 +225,13 @@ export function normalizeGeneratedSlides(
     .map((slide, index) => {
       const fallback = createFallbackSlide(index, targetCount, options.title, options.purpose, bulletPool);
       const type = normalizeText(slide.type, fallback.type) as SlideType;
-      const bullets = normalizeBullets(slide.bullets, fallback.bullets);
+      const bullets = options.blueprintOnly
+        ? normalizeBullets(slide.bullets, [])
+        : normalizeBullets(slide.bullets, fallback.bullets);
+
+      const imagePrompt = normalizeImagePrompt(slide);
+      const chart = normalizeChart(slide);
+      const kpiCards = normalizeKpiCards(slide);
 
       return {
         id: "id" in slide && typeof slide.id === "string" ? slide.id : createSlideId(),
@@ -174,6 +241,10 @@ export function normalizeGeneratedSlides(
         subtitle: normalizeText(slide.subtitle, fallback.subtitle),
         bullets,
         notes: normalizeText(slide.notes, fallback.notes),
+        ...(imagePrompt ? { imagePrompt } : {}),
+        ...("imageData" in slide && slide.imageData ? { imageData: slide.imageData } : {}),
+        ...(chart ? { chart } : {}),
+        ...(kpiCards && kpiCards.length > 0 ? { kpiCards } : {}),
       } satisfies GeneratedSlide;
     });
 
@@ -208,7 +279,7 @@ export function normalizeGeneratedSlides(
           ? "content"
           : slide.type;
     const maxBullets = getMaxBulletCount(normalizedType);
-    const fallbackBullets = fallback.bullets.length > 0 ? fallback.bullets : bulletPool.slice(0, 3);
+    const fallbackBullets = fallback.bullets.length > 0 ? fallback.bullets : bulletPool.slice(0, 6);
 
     return {
       ...slide,
@@ -225,8 +296,8 @@ export function normalizeGeneratedSlides(
           ? options.purpose || "AI가 구조화한 발표 개요"
           : slide.subtitle || undefined,
       bullets:
-        isFirst
-          ? []
+        isFirst || options.blueprintOnly
+          ? slide.bullets.slice(0, maxBullets)
           : slide.bullets.length > 0
             ? slide.bullets.slice(0, maxBullets)
             : fallbackBullets.slice(0, Math.max(1, maxBullets)),

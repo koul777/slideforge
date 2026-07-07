@@ -1,64 +1,54 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import { SlideImageHydrator } from "@/components/project/SlideImageHydrator";
 
 import { Step4Review } from "@/components/wizard/Step4Review";
 import { Step1Topic } from "@/components/wizard/Step1Topic";
 import { Step2Content } from "@/components/wizard/Step2Content";
-import { Step3Design } from "@/components/wizard/Step3Design";
-import { StepIndicator } from "@/components/wizard/StepIndicator";
+import { StepProgress, StepRail } from "@/components/wizard/StepIndicator";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useSlideStore } from "@/store/useSlideStore";
-import type { GenerateSlidesRequest, GenerateSlidesResponse, InputMode } from "@/types";
+import { getApiErrorMessage } from "@/lib/openai-api-error";
+import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
+import { isWizardReviewStep, normalizeWizardStep, wizardStepLabels, WIZARD_MAX_STEP } from "@/lib/wizard-steps";
+import { persistSlideImages } from "@/lib/slide-image-store";
+import type {
+  GenerateOutlineResponse,
+  GenerateSlidesRequest,
+  GenerateSlidesResponse,
+  InputMode,
+} from "@/types";
 import {
+  deckFormatLabels,
   fontFamilyMap,
+  generationModeLabels,
   inputModeLabels,
-  stepLabels,
-  themeOptions,
-  toneLabels,
 } from "@/types";
 
 function getStepCopy(inputMode: InputMode) {
   return {
     1: {
-      eyebrow: "Step 1",
-      title: "모드와 발표 방향을 먼저 정합니다.",
+      eyebrow: "01 — Setup",
+      title: inputMode === "direct-text" ? "주제와 원문을 정하세요" : "무엇을 발표하나요?",
       description:
-        "AI 생성 모드와 직접 텍스트 입력 모드 중 하나를 고르고, 주제와 톤, 장수를 먼저 잡아 전체 흐름을 안정적으로 만듭니다.",
-      footer:
-        "처음부터 모든 옵션을 한 화면에 펼치지 않고, 필요한 입력만 순서대로 진행하도록 흐름을 단순화했습니다.",
+        inputMode === "direct-text"
+          ? "직접 입력 모드 — 아래에 발표 원문을 붙여 넣으면 GPT가 슬라이드로 재구성합니다."
+          : "주제·톤·장수만 정하면 됩니다. 디자인은 ChatGPT 이미지 프롬프트로 처리합니다.",
     },
     2: {
-      eyebrow: "Step 2",
-      title:
-        inputMode === "ai-generate"
-          ? "주제를 바탕으로 AI가 콘텐츠를 기획할 수 있게 설정합니다."
-          : "직접 입력한 텍스트를 슬라이드 구조로 재구성할 준비를 합니다.",
+      eyebrow: "02 — Content",
+      title: inputMode === "direct-text" ? "원문을 확인·보완하세요" : "내용과 이미지 지시를 적어 주세요",
       description:
-        inputMode === "ai-generate"
-          ? "이 단계에서는 참고 키워드나 강조 포인트를 선택적으로 줄 수 있습니다. 비워 두면 AI가 주제와 목적만으로 초안을 만듭니다."
-          : "긴 경력 소개나 약력도 그대로 붙여 넣으면 됩니다. 내용이 많아도 사용자가 정한 장수 안에서 우선순위와 정보 밀도를 조절하도록 설계했습니다.",
-      footer:
-        inputMode === "ai-generate"
-          ? "구체적인 방향을 많이 줄수록 원하는 흐름으로 더 정교하게 맞출 수 있습니다."
-          : "문단이나 항목 구분이 있으면 결과가 더 안정적입니다. [학력], [경력], [연구] 같은 섹션 표기도 그대로 활용됩니다.",
+        inputMode === "direct-text"
+          ? "Step 1에서 넣은 원문을 다듬거나, 이미지 톤·레이아웃 지시를 추가할 수 있습니다."
+          : "발표 키워드와 원하는 비주얼·톤을 프롬프트로 적으면 GPT가 장별 이미지 프롬프트를 만듭니다.",
     },
     3: {
-      eyebrow: "Step 3",
-      title: "샘플 디자인을 먼저 보고 테마와 폰트를 고릅니다.",
-      description:
-        "테마 선택과 결과 편집을 분리해서 지금 단계에서는 시안 비교에만 집중할 수 있게 했습니다.",
-      footer:
-        "다음 단계에서 실제 생성 결과를 편집하고, 슬라이드 순서를 바꾸고, PPT로 바로 내려받을 수 있습니다.",
-    },
-    4: {
-      eyebrow: "Step 4",
-      title: "생성 결과를 편집한 뒤 PPT로 다운로드합니다.",
-      description:
-        "슬라이드 제목과 bullet을 직접 다듬고, 순서를 조정한 뒤 최종 PPT를 내려받을 수 있습니다.",
-      footer:
-        "결과가 과밀하면 다시 생성해 보고, 필요하면 디자인 단계로 돌아가 테마와 폰트를 바꿔도 됩니다.",
+      eyebrow: "03 — Studio",
+      title: "프롬프트를 다듬고 이미지를 만드세요",
+      description: "장별 이미지 프롬프트를 검토·수정한 뒤 ChatGPT 이미지를 생성하고 내보냅니다.",
     },
   } as const;
 }
@@ -67,19 +57,30 @@ export default function HomePage() {
   const {
     content,
     currentStep,
+    deckFormat,
+    deckRenderMode,
     font,
+    generationMode,
     inputMode,
     isGenerating,
     nextStep,
+    outline,
+    outlineApproved,
     previousStep,
+    replaceSlide,
+    setCurrentStep,
     purpose,
     setIsGenerating,
+    setOutline,
+    setOutlineApproved,
     setSlides,
     slideCount,
     slides,
+    stylePrompt,
     theme,
     title,
     tone,
+    visualStyle,
   } = useSlideStore((state) => ({
     currentStep: state.currentStep,
     inputMode: state.inputMode,
@@ -90,30 +91,107 @@ export default function HomePage() {
     content: state.content,
     theme: state.theme,
     font: state.font,
+    deckFormat: state.deckFormat,
+    deckRenderMode: state.deckRenderMode,
+    visualStyle: state.visualStyle,
+    generationMode: state.generationMode,
+    stylePrompt: state.stylePrompt,
+    outline: state.outline,
+    outlineApproved: state.outlineApproved,
     slides: state.slides,
     isGenerating: state.isGenerating,
     nextStep: state.nextStep,
     previousStep: state.previousStep,
+    setCurrentStep: state.setCurrentStep,
     setSlides: state.setSlides,
+    replaceSlide: state.replaceSlide,
     setIsGenerating: state.setIsGenerating,
+    setOutline: state.setOutline,
+    setOutlineApproved: state.setOutlineApproved,
   }));
 
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generationStatus, setGenerationStatus] = useState<string | null>(null);
+  const [designSystem, setDesignSystem] = useState<string | undefined>(undefined);
 
-  const selectedTheme = themeOptions.find((option) => option.id === theme) ?? themeOptions[0];
+  const wizardLabels = wizardStepLabels;
+  const maxStep = WIZARD_MAX_STEP;
+  const isReviewStep = isWizardReviewStep(currentStep);
   const stepCopy = getStepCopy(inputMode);
-  const currentCopy = stepCopy[currentStep];
+  const currentCopy = stepCopy[currentStep as keyof typeof stepCopy];
+
+  useEffect(() => {
+    const normalized = normalizeWizardStep(currentStep);
+
+    if (normalized !== currentStep) {
+      setCurrentStep(normalized);
+    }
+
+    if (deckRenderMode !== "image-deck") {
+      useSlideStore.setState({ deckRenderMode: "image-deck" });
+    }
+  }, [currentStep, deckRenderMode, setCurrentStep]);
 
   const canProceed =
     currentStep === 1
-      ? title.trim().length > 0
+      ? inputMode === "direct-text"
+        ? title.trim().length > 0 && content.trim().length > 0
+        : title.trim().length > 0
       : currentStep === 2
         ? inputMode === "direct-text"
           ? content.trim().length > 0
           : true
         : true;
 
-  const handleGenerate = async () => {
+  const handleGenerateOutline = async () => {
+    try {
+      setGenerationError(null);
+      setGenerationStatus(null);
+      setIsGenerating(true);
+      setOutlineApproved(false);
+      setGenerationStatus("가이드 모드 — 아웃라인 생성 중...");
+
+      const response = await fetch("/api/generate-outline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          inputMode,
+          title,
+          purpose,
+          tone,
+          slideCount,
+          content,
+          deckFormat,
+          visualStyle,
+          deckRenderMode,
+          stylePrompt,
+        }),
+      });
+
+      const data = (await response.json()) as GenerateOutlineResponse & {
+        error?: string;
+        detail?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(getApiErrorMessage(data, "아웃라인 생성에 실패했습니다."));
+      }
+
+      setOutline(data.outline);
+      setGenerationStatus("아웃라인을 검토한 뒤 승인해 주세요.");
+    } catch (error) {
+      setGenerationError(
+        error instanceof Error ? error.message : "아웃라인 생성 중 알 수 없는 오류가 발생했습니다.",
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleGenerateSlides = async (approvedOutlineOverride?: typeof outline) => {
+    const approvedOutline =
+      approvedOutlineOverride ?? (outlineApproved ? outline : undefined);
+
     const payload: GenerateSlidesRequest = {
       inputMode,
       title,
@@ -123,12 +201,20 @@ export default function HomePage() {
       content,
       theme,
       font,
+      deckFormat,
+      visualStyle,
+      generationMode,
+      deckRenderMode,
+      stylePrompt,
+      approvedOutline: approvedOutline && approvedOutline.length > 0 ? approvedOutline : undefined,
     };
 
     try {
       setGenerationError(null);
+      setGenerationStatus(null);
       setIsGenerating(true);
 
+      setGenerationStatus("슬라이드 주제·구조 기획 중...");
       const response = await fetch("/api/generate-slides", {
         method: "POST",
         headers: {
@@ -140,20 +226,111 @@ export default function HomePage() {
       const data = (await response.json()) as GenerateSlidesResponse & {
         error?: string;
         detail?: string;
+        designSystem?: string;
       };
 
       if (!response.ok) {
-        throw new Error(data.error || data.detail || "슬라이드 생성에 실패했습니다.");
+        throw new Error(getApiErrorMessage(data, "슬라이드 생성에 실패했습니다."));
       }
 
+      // 1단계 완료: 장별 구성안을 즉시 표시. 이미지는 검토 후 별도 단계에서 병렬 생성한다.
       setSlides(data.slides);
+      setDesignSystem(data.designSystem);
+      setOutlineApproved(false);
+
+      const needsImages =
+        deckRenderMode === "image-deck" || data.slides.some((slide) => slide.imagePrompt?.trim());
+
+      setGenerationStatus(
+        needsImages
+          ? `프롬프트 ${data.slides.length}장 완료 — 장별 프롬프트를 확인·수정한 뒤 이미지를 생성하세요`
+          : `슬라이드 ${data.slides.length}장 생성 완료`,
+      );
     } catch (error) {
+      const raw = error instanceof Error ? error.message : "슬라이드 생성 중 알 수 없는 오류가 발생했습니다.";
       setGenerationError(
-        error instanceof Error ? error.message : "슬라이드 생성 중 알 수 없는 오류가 발생했습니다.",
+        raw === "Failed to fetch"
+          ? "서버에 연결하지 못했습니다. SlideForge(localhost:3000)가 실행 중인지 확인한 뒤 새로고침하고 다시 시도하세요."
+          : raw,
       );
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  // 2단계: 구성안 검토가 끝난 슬라이드의 이미지를 병렬로 생성
+  const handleGenerateImages = async () => {
+    const currentSlides = useSlideStore.getState().slides;
+    const targets = currentSlides.filter(
+      (slide) =>
+        !slide.imageData && (deckRenderMode === "image-deck" || slide.imagePrompt?.trim()),
+    );
+
+    if (targets.length === 0) {
+      return;
+    }
+
+    try {
+      setGenerationError(null);
+      setIsGenerating(true);
+      setGenerationStatus(`슬라이드 이미지 0/${targets.length}장 — 병렬 생성 중...`);
+
+      const imageResult = await generateSlideImagesProgressively({
+        slides: targets,
+        deckTitle: title,
+        visualStyle,
+        theme,
+        deckFormat,
+        deckRenderMode,
+        stylePrompt,
+        purpose,
+        tone,
+        content,
+        designSystem,
+        concurrency: 3,
+        onSlideDone: (updated) => {
+          replaceSlide(updated);
+          void persistSlideImages([updated]);
+        },
+        onProgress: (done, total) => {
+          setGenerationStatus(`슬라이드 이미지 ${done}/${total}장 완성 — 병렬 생성 중...`);
+        },
+      });
+
+      setGenerationStatus(
+        imageResult.failed > 0
+          ? `이미지 ${imageResult.succeeded}/${imageResult.total}장 완성 (${imageResult.failed}장 실패 — 해당 슬라이드만 재생성하세요)`
+          : `이미지 ${imageResult.succeeded}/${imageResult.total}장 생성 완료`,
+      );
+
+      if (imageResult.failed > 0 && imageResult.errors[0]) {
+        setGenerationError(imageResult.errors[0]);
+      }
+    } catch (error) {
+      setGenerationError(
+        error instanceof Error ? error.message : "이미지 생성 중 알 수 없는 오류가 발생했습니다.",
+      );
+    } finally {
+      setIsGenerating(false);
+      setTimeout(() => setGenerationStatus(null), 8000);
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (generationMode === "guide" && !outlineApproved) {
+      if (outline.length === 0) {
+        await handleGenerateOutline();
+        return;
+      }
+      return;
+    }
+
+    await handleGenerateSlides();
+  };
+
+  const handleApproveOutline = async () => {
+    setOutlineApproved(true);
+    await handleGenerateSlides(outline);
   };
 
   let stepContent = <Step1Topic />;
@@ -162,133 +339,177 @@ export default function HomePage() {
     stepContent = <Step2Content />;
   }
 
-  if (currentStep === 3) {
-    stepContent = <Step3Design />;
+  if (isReviewStep) {
+    stepContent = (
+      <Step4Review
+        errorMessage={generationError}
+        onApproveOutline={handleApproveOutline}
+        onGenerateImages={handleGenerateImages}
+        onRetryGenerate={handleGenerate}
+        statusMessage={generationStatus}
+      />
+    );
   }
 
-  if (currentStep === 4) {
-    stepContent = <Step4Review errorMessage={generationError} onRetryGenerate={handleGenerate} />;
-  }
+  const deckSummary = [
+    { label: "입력", value: inputModeLabels[inputMode] },
+    { label: "포맷", value: deckFormatLabels[deckFormat] },
+    { label: "생성", value: generationModeLabels[generationMode] },
+    { label: "분량", value: `${slideCount}장` },
+  ];
+
+  // 구성안은 있지만 이미지가 아직 없는 슬라이드 수 (2단계 대상)
+  const pendingImageCount = slides.filter(
+    (slide) =>
+      !slide.imageData && (deckRenderMode === "image-deck" || slide.imagePrompt?.trim()),
+  ).length;
+
+  const primaryAction =
+    currentStep < maxStep ? (
+      <Button disabled={!canProceed || isGenerating} onClick={nextStep} size="lg" variant="default">
+        다음 단계
+        <svg className="ml-2" fill="none" height="15" viewBox="0 0 24 24" width="15">
+          <path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+        </svg>
+      </Button>
+    ) : isGenerating ? (
+      <Button disabled size="lg" variant="ember">
+        <span className="mr-3 h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+        {generationStatus || "생성 중..."}
+      </Button>
+    ) : slides.length > 0 && pendingImageCount > 0 ? (
+      <div className="flex items-center gap-2.5">
+        <Button onClick={handleGenerate} size="lg" variant="secondary">
+          프롬프트 다시 생성
+        </Button>
+        <Button onClick={handleGenerateImages} size="lg" variant="ember">
+          이미지 생성 ({pendingImageCount}장 병렬)
+        </Button>
+      </div>
+    ) : (
+      <Button onClick={handleGenerate} size="lg" variant="ember">
+        {generationMode === "guide" && outline.length > 0 && !outlineApproved
+          ? "아웃라인 다시 생성"
+          : generationMode === "guide" && slides.length === 0
+            ? "아웃라인 생성"
+            : slides.length > 0
+              ? "프롬프트 다시 생성"
+              : "슬라이드 프롬프트 생성"}
+      </Button>
+    );
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(148,163,184,0.16),transparent_24%),linear-gradient(180deg,#f8fafc_0%,#eef2ff_100%)] lg:h-screen lg:overflow-hidden">
-      <div className="mx-auto max-w-[1240px] px-4 py-2 sm:px-6 lg:flex lg:h-full lg:max-w-[1240px] lg:flex-col lg:px-8">
-        <header className="rounded-[28px] border border-white/70 bg-white/82 px-4 py-3 shadow-soft backdrop-blur-xl sm:px-5 sm:py-4 lg:flex-none">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-3xl bg-slate-950 text-sm font-semibold text-white">
-                  HK
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-400">AI Presentation Builder</p>
-                  <h1 className="mt-1 text-[1.65rem] font-semibold tracking-tight text-slate-950 sm:text-[1.9rem]">
-                    HRKIM PPT 생성기
-                  </h1>
-                </div>
-              </div>
+    <main className="min-h-screen lg:flex lg:h-screen lg:overflow-hidden">
+      <SlideImageHydrator />
 
-              <div className="flex flex-wrap gap-2 lg:justify-end">
-                {[
-                  inputModeLabels[inputMode],
-                  stepLabels[currentStep - 1]?.label,
-                  toneLabels[tone],
-                  `${slideCount}장`,
-                ].map((item) => (
-                  <span
-                    key={item}
-                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 sm:text-sm"
-                  >
-                    {item}
-                  </span>
-                ))}
-              </div>
-            </div>
+      {/* ── 다크 사이드레일 ─────────────────────────── */}
+      <aside className="hidden w-[264px] flex-none flex-col bg-ink-950 text-white lg:flex">
+        <div className="flex items-center gap-3 px-6 pb-8 pt-7">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#F4581C,#FF9E2C)] shadow-[0_4px_16px_rgba(244,88,28,0.4)]">
+            <svg fill="none" height="17" viewBox="0 0 24 24" width="17">
+              <path d="M4 17 14 3v6h6L10 23v-6H4Z" fill="#fff" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-[15px] font-bold tracking-tight">SlideForge</p>
+            <p className="eyebrow mt-0.5 text-white/30">AI Deck Studio</p>
+          </div>
+        </div>
 
-            <p className="max-w-4xl text-xs leading-5 text-slate-600 sm:text-sm lg:hidden xl:block">
-              AI 생성 모드와 직접 텍스트 입력 모드를 분리했고, 화면 전체가 기본 해상도 안에 더 잘 들어오도록 메인 작업 영역은 뷰포트 기준 높이로 정리했습니다.
+        <nav className="flex-1 overflow-y-auto px-4">
+          <StepRail
+            currentStep={currentStep}
+            onStepSelect={(step) => !isGenerating && setCurrentStep(step)}
+            stepLabels={wizardLabels}
+          />
+        </nav>
+
+        <div className="border-t border-white/8 px-6 py-5">
+          <p className="eyebrow text-white/30">Deck</p>
+          <dl className="mt-3 space-y-2">
+            {deckSummary.map((item) => (
+              <div key={item.label} className="flex items-baseline justify-between gap-3">
+                <dt className="text-xs text-white/35">{item.label}</dt>
+                <dd className="truncate text-xs font-medium text-white/80">{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2.5">
+            <span
+              className={`h-1.5 w-1.5 flex-none rounded-full ${
+                isGenerating
+                  ? "animate-pulse bg-ember-soft"
+                  : slides.length > 0
+                    ? "bg-emerald-400"
+                    : "bg-white/25"
+              }`}
+            />
+            <p className="truncate text-xs text-white/60">
+              {isGenerating
+                ? generationStatus || "생성 중..."
+                : slides.length > 0
+                  ? `슬라이드 ${slides.length}장 준비됨`
+                  : "아직 생성된 슬라이드 없음"}
             </p>
+          </div>
+        </div>
+      </aside>
 
-            <StepIndicator currentStep={currentStep} />
+      {/* ── 모바일 상단바 ─────────────────────────── */}
+      <div className="sticky top-0 z-30 bg-ink-950 px-4 pb-3 pt-4 text-white lg:hidden">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[linear-gradient(135deg,#F4581C,#FF9E2C)]">
+              <svg fill="none" height="13" viewBox="0 0 24 24" width="13">
+                <path d="M4 17 14 3v6h6L10 23v-6H4Z" fill="#fff" />
+              </svg>
+            </div>
+            <p className="text-sm font-bold">SlideForge</p>
+          </div>
+          <p className="text-xs text-white/50">
+            {currentStep}/{maxStep} · {wizardLabels[currentStep - 1]?.label}
+          </p>
+        </div>
+        <StepProgress currentStep={currentStep} stepLabels={wizardLabels} />
+      </div>
+
+      {/* ── 작업 캔버스 ─────────────────────────── */}
+      <section
+        className="flex min-w-0 flex-1 flex-col bg-paper lg:h-screen"
+        style={{ fontFamily: fontFamilyMap[font] }}
+      >
+        <header className="flex-none border-b border-hairline px-5 pb-5 pt-6 sm:px-8">
+          <p className="eyebrow text-ember">{currentCopy?.eyebrow ?? ""}</p>
+          <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
+            <h1 className="text-balance text-2xl font-bold tracking-tight text-ink-950 sm:text-[1.75rem]">
+              {currentCopy?.title ?? ""}
+            </h1>
+            <p className="max-w-xl text-sm leading-6 text-ink-950/55">{currentCopy?.description ?? ""}</p>
           </div>
         </header>
 
-        <section className="py-3 lg:flex-1 lg:min-h-0 lg:py-2">
-          <Card
-            className="flex min-h-[540px] flex-col overflow-hidden border-slate-200/80 bg-white/92 lg:h-full"
-            style={{ fontFamily: fontFamilyMap[font] }}
-          >
-            <CardHeader className="border-b border-slate-200/80 px-5 py-3 sm:px-6 lg:px-8">
-              <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-                <div className="max-w-4xl">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-400">
-                    {currentCopy.eyebrow}
-                  </p>
-                  <CardTitle className="mt-2 text-balance text-[1.7rem] font-semibold tracking-tight text-slate-950 sm:text-[1.9rem]">
-                    {currentCopy.title}
-                  </CardTitle>
-                  <p className="mt-2 max-w-3xl text-sm leading-5 text-slate-600">{currentCopy.description}</p>
-                </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8">{stepContent}</div>
 
-                <div className="grid gap-2 sm:grid-cols-3 xl:min-w-[390px]">
-                  {[
-                    { label: "현재 단계", value: stepLabels[currentStep - 1]?.label },
-                    { label: "선택 테마", value: selectedTheme.name },
-                    { label: "생성 상태", value: slides.length > 0 ? `${slides.length}장 준비됨` : "아직 미생성" },
-                  ].map((item) => (
-                    <div key={item.label} className="rounded-[20px] border border-slate-200 bg-slate-50/80 px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">{item.label}</p>
-                      <p className="mt-1.5 text-sm font-medium text-slate-900">{item.value}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </CardHeader>
-
-            <CardContent className="min-h-0 flex-1 overflow-y-auto px-5 py-3 sm:px-6 lg:px-8 lg:pb-20">
-              {stepContent}
-            </CardContent>
-
-            <div className="border-t border-slate-200/80 bg-white/96 px-5 py-3 shadow-[0_-18px_40px_-32px_rgba(15,23,42,0.45)] sm:px-6 lg:z-20 lg:flex-none lg:px-8 lg:backdrop-blur">
-              <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                <p className="max-w-2xl text-xs leading-5 text-slate-500 lg:hidden 2xl:block">{currentCopy.footer}</p>
-                <div className="flex flex-wrap items-center gap-3 self-end xl:self-auto">
-                  {currentStep > 1 ? (
-                    <Button disabled={isGenerating} onClick={previousStep} variant="ghost">
-                      이전
-                    </Button>
-                  ) : null}
-
-                  {currentStep < 4 ? (
-                    <Button disabled={!canProceed || isGenerating} onClick={nextStep} size="lg">
-                      {currentStep === 1
-                        ? "콘텐츠 설정으로"
-                        : currentStep === 2
-                          ? "디자인 선택으로"
-                          : "편집 화면으로"}
-                    </Button>
-                  ) : (
-                    <Button disabled={isGenerating} onClick={handleGenerate} size="lg">
-                      {isGenerating ? (
-                        <>
-                          <span className="mr-3 h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                          슬라이드 생성 중...
-                        </>
-                      ) : slides.length > 0 ? (
-                        "슬라이드 다시 생성"
-                      ) : inputMode === "ai-generate" ? (
-                        "AI 초안 생성하기"
-                      ) : (
-                        "슬라이드 생성하기"
-                      )}
-                    </Button>
-                  )}
-                </div>
-              </div>
+        <footer className="flex-none border-t border-hairline bg-paper/95 px-5 py-3.5 backdrop-blur sm:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              {generationStatus && !isGenerating ? (
+                <p className="truncate text-xs text-ink-950/45">{generationStatus}</p>
+              ) : (
+                <p className="text-xs text-ink-950/30">SlideForge · image-deck v3</p>
+              )}
             </div>
-          </Card>
-        </section>
-      </div>
+            <div className="flex flex-none items-center gap-2.5">
+              {currentStep > 1 ? (
+                <Button disabled={isGenerating} onClick={previousStep} variant="ghost">
+                  이전
+                </Button>
+              ) : null}
+              {primaryAction}
+            </div>
+          </div>
+        </footer>
+      </section>
     </main>
   );
 }

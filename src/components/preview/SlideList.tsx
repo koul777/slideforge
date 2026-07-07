@@ -25,6 +25,10 @@ interface SlideListProps {
   selectedSlideIndex: number;
   theme: ThemeId;
   font: FontOption;
+  /** 이미지 덱 생성 중 — 이미지가 아직 없는 슬라이드에 생성 중 표시 */
+  imagePending?: boolean;
+  /** AI 이미지 덱 모드 — 썸네일을 이미지 그대로 표시 (텍스트 오버레이 없음) */
+  imageDeckMode?: boolean;
   onSelectSlide: (index: number) => void;
   onDeleteSlide: (slideId: string) => void;
   onReorderSlides: (activeId: string, overId: string) => void;
@@ -36,6 +40,8 @@ interface SortableSlideItemProps {
   isSelected: boolean;
   theme: ThemeId;
   font: FontOption;
+  imagePending: boolean;
+  imageDeckMode: boolean;
   onSelectSlide: (index: number) => void;
   onDeleteSlide: (slideId: string) => void;
 }
@@ -46,6 +52,8 @@ function SortableSlideItem({
   isSelected,
   theme,
   font,
+  imagePending,
+  imageDeckMode,
   onSelectSlide,
   onDeleteSlide,
 }: SortableSlideItemProps) {
@@ -63,10 +71,10 @@ function SortableSlideItem({
     >
       <div
         className={cn(
-          "rounded-[28px] border p-3 transition",
+          "rounded-xl border p-3 transition",
           isSelected
-            ? "border-slate-950 bg-slate-950/5 shadow-soft"
-            : "border-slate-200 bg-white/80 hover:border-slate-300",
+            ? "border-ember bg-ember-tint shadow-[0_0_0_1px_#F4581C]"
+            : "border-hairline bg-white hover:border-ink-950/25",
           isDragging ? "opacity-70" : "opacity-100",
         )}
       >
@@ -83,9 +91,37 @@ function SortableSlideItem({
             role="button"
             tabIndex={0}
           >
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-              Slide {String(slide.slideNumber).padStart(2, "0")}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="eyebrow text-ink-950/35">
+                {String(slide.slideNumber).padStart(2, "0")}
+              </p>
+              <div className="flex flex-wrap items-center gap-1">
+                {imagePending && !slide.imageData ? (
+                  <span className="flex items-center gap-1.5 rounded-full bg-ember-tint px-2 py-0.5 text-[10px] font-semibold text-ember">
+                    <span className="h-2 w-2 animate-spin rounded-full border border-ember/30 border-t-ember" />
+                    생성 중
+                  </span>
+                ) : null}
+                {(slide.imageData || slide.imagePrompt) && (
+                  <span
+                    className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500"
+                    title="이미지"
+                  >
+                    IMG
+                  </span>
+                )}
+                {slide.type === "chart" && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    CHART
+                  </span>
+                )}
+                {slide.type === "kpi" && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    KPI
+                  </span>
+                )}
+              </div>
+            </div>
             <p className="mt-1 truncate text-sm font-semibold text-slate-950">{slide.title}</p>
           </div>
           <div className="flex items-center gap-2">
@@ -129,7 +165,14 @@ function SortableSlideItem({
           role="button"
           tabIndex={0}
         >
-          <SlidePreview compact font={font} slide={slide} theme={theme} />
+          <SlidePreview
+            compact
+            font={font}
+            imageDeckMode={imageDeckMode}
+            imagePending={imagePending}
+            slide={slide}
+            theme={theme}
+          />
         </div>
       </div>
     </div>
@@ -141,6 +184,8 @@ export function SlideList({
   selectedSlideIndex,
   theme,
   font,
+  imagePending = false,
+  imageDeckMode = false,
   onSelectSlide,
   onDeleteSlide,
   onReorderSlides,
@@ -164,15 +209,13 @@ export function SlideList({
   };
 
   return (
-    <div className="rounded-[28px] border border-slate-200 bg-slate-50/70 p-4">
+    <div className="rounded-2xl border border-hairline bg-white p-4">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-            Slides
-          </p>
-          <p className="mt-1 text-sm text-slate-500">드래그로 순서를 바꾸고, 클릭해서 큰 미리보기를 선택합니다.</p>
+          <p className="eyebrow text-ink-950/35">Slides</p>
+          <p className="mt-1 text-sm text-ink-950/50">드래그로 순서 변경, 클릭으로 선택</p>
         </div>
-        <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-500 shadow-sm">
+        <span className="rounded-lg bg-paper-soft px-3 py-1 text-xs font-semibold tabular-nums text-ink-950/55">
           {slides.length}장
         </span>
       </div>
@@ -185,6 +228,8 @@ export function SlideList({
                 <SortableSlideItem
                   key={slide.id}
                   font={font}
+                  imageDeckMode={imageDeckMode}
+                  imagePending={imagePending}
                   index={index}
                   isSelected={index === selectedSlideIndex}
                   onDeleteSlide={onDeleteSlide}
