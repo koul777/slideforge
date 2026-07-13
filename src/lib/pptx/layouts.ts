@@ -308,6 +308,15 @@ function drawVariantBackdrop(slide: Slide, theme: PptThemeDefinition, size: Slid
       break;
   }
 
+  slide.addShape("ellipse", {
+    x: size.width - 1.28,
+    y: 0.54,
+    w: 0.18,
+    h: 0.18,
+    fill: { color: theme.accentAlt },
+    line: { color: theme.accentAlt, transparency: 100 },
+  });
+
   slide.addShape("line", {
     x: 0.72,
     y: size.height - 0.48,
@@ -322,6 +331,9 @@ function drawVariantBackdrop(slide: Slide, theme: PptThemeDefinition, size: Slid
 }
 
 function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
+  const visualX = size.width * 0.64;
+  const visualW = size.width - visualX - 0.72;
+
   if (data.imageData) {
     slide.addImage({
       data: data.imageData,
@@ -347,10 +359,10 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
   drawFooterLabel(slide, theme, fontFace, size);
 
   slide.addShape("roundRect", {
-    x: size.width * 0.34,
-    y: 1.18,
-    w: size.width * 0.32,
-    h: 0.14,
+    x: 0.86,
+    y: 1.52,
+    w: 0.92,
+    h: 0.08,
     rectRadius: 0.08,
     fill: { color: theme.accent },
     line: { color: theme.accent, transparency: 100 },
@@ -359,34 +371,78 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
   const titleColor = data.imageData ? "FFFFFF" : theme.text;
 
   slide.addText(data.title, {
-    x: 1.05,
-    y: 2.0,
-    w: size.width - 2.1,
-    h: 1.22,
-    align: "center",
+    x: 0.86,
+    y: 2.02,
+    w: data.imageData ? size.width - 1.72 : size.width * 0.55,
+    h: 1.5,
+    align: "left",
     bold: true,
     color: titleColor,
     fontFace,
-    fontSize: 44,
+    fontSize: 40,
     fit: "shrink",
     margin: 0,
     valign: "middle",
   });
 
   slide.addText(data.subtitle || "", {
-    x: 1.45,
-    y: 3.42,
-    w: size.width - 2.9,
-    h: 0.72,
-    align: "center",
+    x: 0.86,
+    y: 3.72,
+    w: data.imageData ? size.width - 2.2 : size.width * 0.52,
+    h: 0.82,
+    align: "left",
     color: titleColor,
     transparency: data.imageData ? 10 : 30,
     fontFace,
-    fontSize: 20,
+    fontSize: 17,
     fit: "shrink",
     margin: 0,
     valign: "middle",
   });
+
+  if (!data.imageData) {
+    slide.addShape("roundRect", {
+      x: visualX + 0.14,
+      y: 1.64,
+      w: visualW - 0.12,
+      h: 3.92,
+      rotate: 4,
+      rectRadius: 0.08,
+      fill: { color: theme.backgroundAlt, transparency: 20 },
+      line: { color: theme.border, width: 0.8 },
+    });
+    slide.addShape("roundRect", {
+      x: visualX,
+      y: 1.48,
+      w: visualW - 0.12,
+      h: 3.92,
+      rotate: -3,
+      rectRadius: 0.08,
+      fill: { color: theme.panel, transparency: 0 },
+      line: { color: theme.border, width: 1 },
+    });
+    [0.52, 0.96, 1.34, 0.78].forEach((height, index) => {
+      const barW = Math.max((visualW - 1.0) / 5, 0.24);
+      slide.addShape("roundRect", {
+        x: visualX + 0.42 + index * (barW + 0.16),
+        y: 4.82 - height,
+        w: barW,
+        h: height,
+        rectRadius: 0.04,
+        fill: { color: index === 2 ? theme.accent : theme.accentAlt, transparency: index === 2 ? 0 : 36 },
+        line: { color: theme.border, transparency: 100 },
+      });
+    });
+    slide.addShape("roundRect", {
+      x: visualX + visualW * 0.48,
+      y: 4.96,
+      w: visualW * 0.5,
+      h: 0.72,
+      rectRadius: 0.08,
+      fill: { color: theme.accent },
+      line: { color: theme.accent, transparency: 100 },
+    });
+  }
 }
 
 function drawContentSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
@@ -926,6 +982,30 @@ function drawKpiSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions
   });
 }
 
+function drawImageBackground({ slide, data, size }: RenderSlideOptions) {
+  if (!data.imageData) {
+    return;
+  }
+
+  slide.addImage({
+    data: data.imageData,
+    x: 0,
+    y: 0,
+    w: size.width,
+    h: size.height,
+    sizing: { type: "cover", w: size.width, h: size.height },
+  });
+
+  slide.addShape("rect", {
+    x: 0,
+    y: 0,
+    w: size.width,
+    h: size.height,
+    fill: { color: "FFFFFF", transparency: 35 },
+    line: { color: "FFFFFF", transparency: 100 },
+  });
+}
+
 function drawImageDeckSlide({ slide, data, size }: RenderSlideOptions) {
   if (data.imageData) {
     slide.addImage({
@@ -962,9 +1042,13 @@ function drawImageDeckSlide({ slide, data, size }: RenderSlideOptions) {
 }
 
 export function renderSlideLayout(options: RenderSlideOptions) {
-  if (options.deckRenderMode === "image-deck" && options.data.imageData) {
+  if (options.deckRenderMode === "image-deck" && options.data.imageData && !options.data.textOverlayMode) {
     drawImageDeckSlide(options);
     return;
+  }
+
+  if (options.data.textOverlayMode && options.data.imageData) {
+    drawImageBackground(options);
   }
 
   switch (options.data.type) {
@@ -994,5 +1078,3 @@ export function renderSlideLayout(options: RenderSlideOptions) {
       drawContentSlide(options);
   }
 }
-
-

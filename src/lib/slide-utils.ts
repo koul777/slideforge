@@ -245,6 +245,7 @@ export function normalizeGeneratedSlides(
         ...("imageData" in slide && slide.imageData ? { imageData: slide.imageData } : {}),
         ...(chart ? { chart } : {}),
         ...(kpiCards && kpiCards.length > 0 ? { kpiCards } : {}),
+        ...("textOverlayMode" in slide && slide.textOverlayMode ? { textOverlayMode: true } : {}),
       } satisfies GeneratedSlide;
     });
 

@@ -1,2 +1,0 @@
-{"duration_hours": 2.0, "event": "start", "session_file": "C:\\workspace\\ppt\\reports\\overnight_sessions\\session-20260706-222036.jsonl", "started_at": "2026-07-06T22:20:36+00:00", "summary": "", "target_end_at": "2026-07-07T00:20:36+00:00", "workspace": "C:\\workspace\\ppt"}
-{"event":"complete","completed_at":"2026-07-06T23:30:00+09:00","summary":"YouTube extract-source, fact-check, IndexedDB image persist, speaker notes edit, image-deck preview, brand presets, smoke-e2e. typecheck+build+smoke 4/4 pass.","api_routes":8}

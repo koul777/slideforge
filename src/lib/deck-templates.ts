@@ -1,6 +1,6 @@
 import type { DeckFormat, DeckRenderMode, ThemeId, Tone, VisualStyle } from "@/types";
 
-/** SlideForge 전용 덱 프리셋 — 경쟁사 템플릿 복제 없음 */
+/** SlideForge 기본 덱 프리셋 */
 export interface DeckTemplate {
   id: string;
   name: string;

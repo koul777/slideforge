@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
 
-import { getTextModel } from "@/lib/openai-models";
+import {
+  hasOversizedRequestBody,
+  isBoundedString,
+  isOneOf,
+  isRecord,
+  isSafeSlideInput,
+  SLIDE_TYPES,
+  slideForPrompt,
+} from "@/lib/ai-request-validation";
+import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import { normalizeGeneratedSlides } from "@/lib/slide-utils";
 import type { AISlide, GeneratedSlide, Tone } from "@/types";
 
@@ -8,12 +18,31 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface RegenerateSlideRequest {
+  aiProvider?: unknown;
   slide: GeneratedSlide;
   deckTitle: string;
   purpose: string;
   tone: Tone;
   instruction?: string;
   preferredLayoutType?: GeneratedSlide["type"];
+}
+
+function isValidRequestBody(body: unknown): body is RegenerateSlideRequest {
+  if (!isRecord(body)) {
+    return false;
+  }
+
+  return (
+    (body.aiProvider === undefined ||
+      isOneOf(body.aiProvider, ["codex", "claude-code"] as const)) &&
+    isSafeSlideInput(body.slide) &&
+    isBoundedString(body.deckTitle, 500, 1) &&
+    isBoundedString(body.purpose, 4000) &&
+    isOneOf(body.tone, ["business", "casual", "academic", "minimal"] as const) &&
+    (body.instruction === undefined || isBoundedString(body.instruction, 10_000)) &&
+    (body.preferredLayoutType === undefined ||
+      isOneOf(body.preferredLayoutType, SLIDE_TYPES))
+  );
 }
 
 const SINGLE_SLIDE_SCHEMA = {
@@ -82,37 +111,36 @@ const SINGLE_SLIDE_SCHEMA = {
   },
 } as const;
 
-function extractJson(text: string) {
-  const trimmed = text
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/, "")
-    .trim();
-
-  return JSON.parse(trimmed) as { slide: AISlide };
-}
-
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const localOnlyRejection = validateLocalAuthRequest(request);
 
-  if (!apiKey) {
-    return NextResponse.json({ error: "OPENAI_API_KEY 미설정" }, { status: 500 });
+  if (localOnlyRejection) {
+    return NextResponse.json({ error: localOnlyRejection }, { status: 403 });
+  }
+
+  if (hasOversizedRequestBody(request)) {
+    return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
   }
 
   let body: RegenerateSlideRequest;
 
   try {
-    body = (await request.json()) as RegenerateSlideRequest;
+    const json: unknown = await request.json();
+
+    if (!isValidRequestBody(json)) {
+      return NextResponse.json({ error: "잘못된 요청 형식입니다." }, { status: 400 });
+    }
+
+    body = json;
   } catch {
     return NextResponse.json({ error: "잘못된 요청" }, { status: 400 });
   }
 
   const prompt = [
-    "이 슬라이드 1장만 프리미엄 프레젠테이션 품질로 다시 작성해.",
+    "이 슬라이드 1장만 편집 가능한 프리미엄 프레젠테이션 품질로 다시 작성해.",
     "- 제목은 액션 타이틀(결론형 문장)",
-    "- subtitle 1~2문장, bullet 6~10개(각 80~140자, 구체적 사실·근거 포함)",
-    "- type에 맞게 imagePrompt/chart/kpi 포함. imagePrompt에 렌더할 한국어 텍스트 전부 포함",
+    "- subtitle은 짧은 맥락 문장, bullet은 실제 캔버스에 맞는 구체적인 3~6개",
+    "- imagePrompt는 빈 문자열. 네이티브 텍스트·카드·차트·KPI로 구성",
     body.preferredLayoutType
       ? `- 레이아웃 힌트: 가능하면 type을 "${body.preferredLayoutType}"로 맞춰라.`
       : "",
@@ -121,62 +149,45 @@ export async function POST(request: Request) {
     `목적: ${body.purpose}`,
     `톤: ${body.tone}`,
     "현재 슬라이드:",
-    JSON.stringify(body.slide, null, 2),
+    JSON.stringify(slideForPrompt(body.slide), null, 2),
   ]
     .filter(Boolean)
     .join("\n");
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: getTextModel(),
+  try {
+    const generated = await generateStructuredText<{ slide: AISlide }>({
+      provider: body.aiProvider,
       instructions:
-        "프레젠테이션 슬라이드 1장을 JSON으로만 반환. 허위 통계 금지. 정보 밀도 높게 — bullet 6개 이상. imagePrompt에 DESIGN 블록(hex 팔레트, 타이포, 레이아웃) + 한국어 카피 포함. Apple Keynote/Gamma Pro급 세련된 디자인, 클립아트·기본 PPT 느낌 금지.",
+        "편집 가능한 프레젠테이션 슬라이드 1장을 JSON으로만 반환한다. 허위 통계·기관명·연도는 만들지 않는다. 강한 정보 위계와 정돈된 16:9 레이아웃을 전제로 subtitle과 구체적인 bullet 3~6개를 작성한다. imagePrompt는 빈 문자열로 반환하고 chart·kpi는 근거가 있을 때만 사용한다.",
       input: prompt,
-      temperature: 0.45,
-      max_output_tokens: 3600,
-      text: { format: { type: "json_schema", ...SINGLE_SLIDE_SCHEMA } },
-    }),
-  });
+      schema: SINGLE_SLIDE_SCHEMA,
+      timeoutMs: 240_000,
+      maxOutputBytes: 768 * 1024,
+    });
+    const [normalized] = normalizeGeneratedSlides([generated.data.slide], {
+      title: body.deckTitle,
+      purpose: body.purpose,
+      slideCount: 1,
+      content: "",
+    });
 
-  if (!response.ok) {
-    return NextResponse.json({ error: await response.text() }, { status: response.status });
+    const slide: GeneratedSlide = {
+      ...normalized,
+      id: body.slide.id,
+      slideNumber: body.slide.slideNumber,
+    };
+
+    return NextResponse.json({
+      slide,
+      model: generated.model,
+      provider: generated.provider,
+    });
+  } catch (error) {
+    const publicError = publicCliAiError(error);
+
+    return NextResponse.json(
+      { error: publicError.error, code: publicError.code },
+      { status: publicError.status },
+    );
   }
-
-  const data = (await response.json()) as {
-    output_text?: string;
-    output?: Array<{ content?: Array<{ text?: string }> }>;
-  };
-
-  const raw =
-    data.output_text?.trim() ||
-    (data.output ?? [])
-      .flatMap((item) => item.content ?? [])
-      .map((part) => part.text)
-      .join("")
-      .trim();
-
-  if (!raw) {
-    return NextResponse.json({ error: "응답 없음" }, { status: 502 });
-  }
-
-  const parsed = extractJson(raw);
-  const [normalized] = normalizeGeneratedSlides([parsed.slide], {
-    title: body.deckTitle,
-    purpose: body.purpose,
-    slideCount: 1,
-    content: "",
-  });
-
-  const slide: GeneratedSlide = {
-    ...normalized,
-    id: body.slide.id,
-    slideNumber: body.slide.slideNumber,
-  };
-
-  return NextResponse.json({ slide });
 }

@@ -39,13 +39,16 @@ function hasBespokePrompt(slide: GeneratedSlide) {
   return prompt.length >= 120;
 }
 
-function getLayoutHint(type: SlideType, slideNumber: number) {
-  const pattern = getSlideLayoutPattern(type, slideNumber);
+function getLayoutHint(type: SlideType, slideNumber: number, slide?: GeneratedSlide) {
+  const pattern = getSlideLayoutPattern(type, slideNumber, {
+    bulletCount: slide?.bullets?.filter(Boolean).length ?? 0,
+    title: slide?.title,
+  });
 
   const typeNotes: Partial<Record<SlideType, string>> = {
     title: "Premium keynote opener — Apple WWDC / Stripe launch quality.",
     section: "Magazine editorial chapter page — dramatic transition.",
-    content: "Swiss grid discipline — readable dense text in structured cards.",
+    content: "Dense readable text in numbered card grid — small body type, full bullet content.",
     chart: "YC Series A data slide — custom infographic, believable labeled data.",
     kpi: "Executive dashboard UI — polished metric cards.",
   };
@@ -64,25 +67,54 @@ function buildThemeDirectionBlock(context: BuildPromptContext) {
     .join("\n");
 }
 
+function formatBulletAsCardLines(bullet: string, index: number): string[] {
+  const trimmed = bullet.trim();
+  const splitAt = [trimmed.indexOf(":"), trimmed.indexOf("："), trimmed.indexOf("—")]
+    .filter((pos) => pos > 0 && pos <= 28)
+    .sort((a, b) => a - b)[0];
+
+  if (splitAt !== undefined) {
+    const delimiter = trimmed[splitAt];
+    return [
+      `CARD ${index + 1} TITLE: 「${trimmed.slice(0, splitAt).trim()}」`,
+      `CARD ${index + 1} BODY: 「${trimmed.slice(splitAt + delimiter.length).trim()}」`,
+    ];
+  }
+
+  return [`CARD ${index + 1}: 「${trimmed}」`];
+}
+
 /** GPT 프롬프트가 없을 때 슬라이드 데이터로 조립하는 폴백 브리프 */
 function buildFallbackBrief(slide: GeneratedSlide, context: BuildPromptContext) {
   const lines: string[] = [];
+  const bulletCount = slide.bullets.filter(Boolean).length;
+  const useFeatureGrid =
+    bulletCount >= 2 &&
+    (slide.type === "content" || slide.type === "summary" || slide.type === "comparison");
 
   if (slide.title?.trim()) {
-    lines.push(`HEADLINE (render exactly, Korean): 「${slide.title.trim()}」`);
+    lines.push(`HEADER: 「${slide.title.trim()}」`);
   }
 
   if (slide.subtitle?.trim()) {
-    lines.push(`SUBHEAD (render exactly, Korean): 「${slide.subtitle.trim()}」`);
+    lines.push(`INTRO: 「${slide.subtitle.trim()}」`);
   }
 
-  const bullets = slide.bullets.filter(Boolean).slice(0, 12);
+  const bullets = slide.bullets.filter(Boolean).slice(0, 8);
 
-  if (bullets.length > 0) {
+  if (bullets.length > 0 && useFeatureGrid) {
+    bullets.forEach((bullet, index) => {
+      lines.push(...formatBulletAsCardLines(bullet, index));
+    });
+  } else if (bullets.length > 0) {
     lines.push(
-      "BULLETS (render as clean bullet list inside frosted cards or two columns, Korean):",
-      ...bullets.map((bullet) => `• ${bullet.trim()}`),
+      "BODY:",
+      ...bullets.map((bullet) => `• 「${bullet.trim()}」`),
     );
+  }
+
+  if (slide.notes?.trim() && useFeatureGrid) {
+    lines.push(`FOOTER NOTE: 「${slide.notes.trim()}」`);
   }
 
   if (slide.kpiCards?.length) {
@@ -100,33 +132,25 @@ function buildFallbackBrief(slide: GeneratedSlide, context: BuildPromptContext) 
     lines.push(`CHART (${slide.chart.chartType}, render as custom infographic): ${pairs}`);
   }
 
-  if (slide.notes?.trim()) {
-    lines.push(`Message direction: ${slide.notes.trim()}`);
-  }
-
   const slidePosition =
     context.totalSlides && context.totalSlides > 1
       ? `Slide ${slide.slideNumber} of ${context.totalSlides}.`
       : "";
 
   return [
-    "ARTIFACT SPEC (OpenAI): One finished 16:9 presentation slide. Real text rendered inside — not an illustration of a slide.",
+    "ARTIFACT SPEC: One finished 16:9 slide. Render ALL text below — clean card grid, dense but readable.",
     OPENAI_SLIDE_ARTIFACT_RULES,
     "",
-    "DESIGN:",
-    "BACKGROUND: Soft gradient or clean solid from deck palette — never generic AI purple-blue gradient unless specified.",
-    "TYPOGRAPHY: Bold geometric sans headline, medium subhead, regular body 1.55 line-height. Pretendard/Inter style Korean.",
-    "COMPONENTS: Frosted-glass cards, thin-line icons (NOT icons in colored circles), 1px borders, soft shadows.",
-    "AVOID: clipart, stock photos, business handshakes, 3D WordArt, neon, identical title-bullet-image template.",
+    "TYPOGRAPHY: headline 32-40pt feel, card title 16-18pt, card body 12-15pt — NOT giant display type on empty slide.",
     "",
     slidePosition,
-    getLayoutHint(slide.type, slide.slideNumber),
+    getLayoutHint(slide.type, slide.slideNumber, slide),
     `Presentation: "${context.deckTitle}".`,
     buildThemeDirectionBlock(context),
     "",
     lines.length > 0
-      ? "TEXT AND DATA TO RENDER INSIDE THE SLIDE (crisp legible Korean typography):"
-      : "Write compelling Korean headline and bullets yourself and render them in the slide.",
+      ? "Render this Korean text exactly (every line below must appear in the slide):"
+      : "Write substantive Korean content in cards; render inside slide.",
     ...lines,
     "",
     IMAGE_RENDER_QUALITY_FOOTER,

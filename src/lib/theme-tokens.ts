@@ -8,6 +8,7 @@ export interface ThemeColorTokens {
   backgroundAlt: string;
   text: string;
   accent: string;
+  accentAlt: string;
   muted: string;
   panel: string;
   border: string;
@@ -15,129 +16,74 @@ export interface ThemeColorTokens {
   sectionText: string;
   footer: string;
   markerText: string;
-  /** 웹 미리보기용 CSS background (gradient 허용) */
   webBackground: string;
 }
 
-/** 웹(globals.css) ↔ PPT(themes.ts) 단일 색상 소스 */
+/** Shared source of truth for browser preview and PowerPoint export. */
 export const THEME_COLOR_TOKENS: Record<ThemeId, ThemeColorTokens> = {
   "modern-dark": {
-    id: "modern-dark",
-    name: "Modern Dark",
-    styleVariant: "focus",
-    background: "131726",
-    backgroundAlt: "20273B",
-    text: "F3F5FA",
-    accent: "E94560",
-    muted: "C7CEDD",
-    panel: "242C43",
-    border: "303A56",
-    sectionBackground: "E94560",
-    sectionText: "FFF7F8",
-    footer: "AEB7CA",
-    markerText: "FFFFFF",
-    webBackground: "#1a1a2e",
+    id: "modern-dark", name: "Modern Dark", styleVariant: "focus",
+    background: "0B1020", backgroundAlt: "17213B", text: "F7F9FC",
+    accent: "67E8F9", accentAlt: "A78BFA", muted: "AAB6CE",
+    panel: "141D32", border: "2A3858", sectionBackground: "111A31",
+    sectionText: "F7F9FC", footer: "8290AB", markerText: "08111F",
+    webBackground: "radial-gradient(circle at 84% 12%, #1f3154 0%, #0b1020 38%, #070b16 100%)",
   },
   "clean-white": {
-    id: "clean-white",
-    name: "Clean White",
-    styleVariant: "editorial",
-    background: "FFFFFF",
-    backgroundAlt: "EEF4FF",
-    text: "202631",
-    accent: "2563EB",
-    muted: "667084",
-    panel: "F7FAFF",
-    border: "DCE6F9",
-    sectionBackground: "2563EB",
-    sectionText: "FFFFFF",
-    footer: "7A869B",
-    markerText: "FFFFFF",
-    webBackground: "#ffffff",
+    id: "clean-white", name: "Clean White", styleVariant: "editorial",
+    background: "F7F8FB", backgroundAlt: "E9EEF7", text: "111827",
+    accent: "315CF4", accentAlt: "7C3AED", muted: "667085",
+    panel: "FFFFFF", border: "DDE3EC", sectionBackground: "2448C8",
+    sectionText: "FFFFFF", footer: "7A8496", markerText: "FFFFFF",
+    webBackground: "linear-gradient(145deg, #ffffff 0%, #f7f8fb 58%, #eef2f8 100%)",
   },
   "gradient-blue": {
-    id: "gradient-blue",
-    name: "Gradient Blue",
-    styleVariant: "stack",
-    background: "667EEA",
-    backgroundAlt: "764BA2",
-    text: "FFFFFF",
-    accent: "D8E5FF",
-    muted: "E7ECFF",
-    panel: "7F8EEB",
-    border: "C0CAFF",
-    sectionBackground: "764BA2",
-    sectionText: "FFFFFF",
-    footer: "E6EAFF",
-    markerText: "2A366B",
-    webBackground: "linear-gradient(135deg, #667eea, #764ba2)",
+    id: "gradient-blue", name: "Gradient Blue", styleVariant: "stack",
+    background: "3157D8", backgroundAlt: "6746D6", text: "FFFFFF",
+    accent: "8FF3E2", accentAlt: "FFDD7D", muted: "DDE5FF",
+    panel: "526FE0", border: "9CAFF4", sectionBackground: "4934B6",
+    sectionText: "FFFFFF", footer: "D5DEFF", markerText: "122453",
+    webBackground: "linear-gradient(135deg, #2857d8 0%, #4f50d9 50%, #7142c4 100%)",
   },
   "nature-green": {
-    id: "nature-green",
-    name: "Nature Green",
-    styleVariant: "organic",
-    background: "F0F7F0",
-    backgroundAlt: "E1F2E3",
-    text: "284315",
-    accent: "4ADE80",
-    muted: "5E7950",
-    panel: "E7F7EB",
-    border: "CBE8D1",
-    sectionBackground: "4ADE80",
-    sectionText: "17310C",
-    footer: "5B7550",
-    markerText: "18320D",
-    webBackground: "#f0f7f0",
+    id: "nature-green", name: "Nature Green", styleVariant: "organic",
+    background: "F3F7F2", backgroundAlt: "DFEFE5", text: "17382D",
+    accent: "2F9E72", accentAlt: "E4A853", muted: "60776E",
+    panel: "FFFFFF", border: "CDE1D7", sectionBackground: "246F55",
+    sectionText: "F7FFF9", footer: "6B8178", markerText: "FFFFFF",
+    webBackground: "radial-gradient(circle at 90% 8%, #dcefe3 0%, #f3f7f2 42%, #edf4ef 100%)",
   },
   "corporate-navy": {
-    id: "corporate-navy",
-    name: "Corporate Navy",
-    styleVariant: "executive",
-    background: "0F172A",
-    backgroundAlt: "172554",
-    text: "E7ECF5",
-    accent: "F59E0B",
-    muted: "B1BCD0",
-    panel: "16213D",
-    border: "334666",
-    sectionBackground: "F59E0B",
-    sectionText: "1C2433",
-    footer: "A5B0C2",
-    markerText: "1F2937",
-    webBackground: "#0f172a",
+    id: "corporate-navy", name: "Corporate Navy", styleVariant: "executive",
+    background: "071529", backgroundAlt: "10284A", text: "F5F8FC",
+    accent: "F4C76B", accentAlt: "5EC8E5", muted: "A9B7CC",
+    panel: "10243E", border: "294360", sectionBackground: "0D2949",
+    sectionText: "FFF9EA", footer: "879AB2", markerText: "182235",
+    webBackground: "linear-gradient(145deg, #071529 0%, #0b203b 58%, #0f2946 100%)",
   },
   "creative-coral": {
-    id: "creative-coral",
-    name: "Creative Coral",
-    styleVariant: "playful",
-    background: "FFF5F5",
-    backgroundAlt: "FFE5DD",
-    text: "A8481A",
-    accent: "F97316",
-    muted: "C76A43",
-    panel: "FFF1E7",
-    border: "F8D3BF",
-    sectionBackground: "F97316",
-    sectionText: "FFF7F2",
-    footer: "C96C4A",
-    markerText: "FFFFFF",
-    webBackground: "#fff5f5",
+    id: "creative-coral", name: "Creative Coral", styleVariant: "playful",
+    background: "FFF8F3", backgroundAlt: "FFE4DA", text: "3B2530",
+    accent: "FF6B4A", accentAlt: "6C5CE7", muted: "80636D",
+    panel: "FFFFFF", border: "F1D8CF", sectionBackground: "E9573D",
+    sectionText: "FFF9F6", footer: "9B7273", markerText: "FFFFFF",
+    webBackground: "radial-gradient(circle at 88% 12%, #ffe2d5 0%, #fff8f3 40%, #fff4ef 100%)",
   },
 };
 
 export function hexToCssRgb(hex: string) {
   const value = hex.replace("#", "");
-
   return `#${value.length === 6 ? value : value.padStart(6, "0")}`;
 }
 
 export function tokenToWebCssVars(tokens: ThemeColorTokens) {
   return {
     "--slide-bg": tokens.webBackground,
-    "--slide-text": hexToCssRgb(tokens.text.length === 6 ? tokens.text : `000000`),
+    "--slide-text": hexToCssRgb(tokens.text),
     "--slide-accent": hexToCssRgb(tokens.accent),
-    "--slide-muted": `color-mix(in srgb, ${hexToCssRgb(tokens.text)} 66%, transparent)`,
-    "--slide-panel": `color-mix(in srgb, ${hexToCssRgb(tokens.panel)} 90%, transparent)`,
-    "--slide-border": `color-mix(in srgb, ${hexToCssRgb(tokens.border)} 80%, transparent)`,
+    "--slide-accent-alt": hexToCssRgb(tokens.accentAlt),
+    "--slide-muted": hexToCssRgb(tokens.muted),
+    "--slide-panel": hexToCssRgb(tokens.panel),
+    "--slide-border": hexToCssRgb(tokens.border),
   };
 }

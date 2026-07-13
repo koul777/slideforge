@@ -2,16 +2,20 @@
   "name": "slideforge",
   "version": "0.1.0",
   "private": true,
+  "description": "Local-first AI presentation builder powered by an authenticated Codex CLI or Claude Code session.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
+    "lint": "next lint",
     "smoke": "node scripts/smoke-e2e.mjs",
-    "e2e:openai": "node scripts/e2e-openai.mjs",
-    "e2e:full": "node scripts/e2e-full.mjs",
-    "e2e:ui": "playwright test",
-    "screenshots": "node scripts/capture-screenshots.mjs"
+    "integration:subscription": "node scripts/integration-subscription-cli.mjs",
+    "e2e:ui": "playwright test"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

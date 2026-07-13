@@ -110,6 +110,14 @@ function SortableSlideItem({
                     IMG
                   </span>
                 )}
+                {slide.textOverlayMode ? (
+                  <span
+                    className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700"
+                    title="텍스트 편집 모드"
+                  >
+                    TXT
+                  </span>
+                ) : null}
                 {slide.type === "chart" && (
                   <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     CHART
@@ -168,7 +176,7 @@ function SortableSlideItem({
           <SlidePreview
             compact
             font={font}
-            imageDeckMode={imageDeckMode}
+            imageDeckMode={imageDeckMode && !slide.textOverlayMode}
             imagePending={imagePending}
             slide={slide}
             theme={theme}

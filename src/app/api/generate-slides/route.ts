@@ -4,7 +4,17 @@ import {
   buildThemeDesignHint,
   DESIGN_SYSTEM_AUTHORING_GUIDE,
 } from "@/lib/slide-design-direction";
-import { getTextModel } from "@/lib/openai-models";
+import {
+  hasOversizedRequestBody,
+  isBoundedString,
+  isOneOf,
+  isRecord,
+  isValidSlideCount,
+  MAX_SOURCE_CHARS,
+  SLIDE_TYPES,
+} from "@/lib/ai-request-validation";
+import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import { enrichSlidesForImageDeck } from "@/lib/slide-image-prompts";
 import { normalizeGeneratedSlides } from "@/lib/slide-utils";
 import type { AISlide, GenerateSlidesRequest } from "@/types";
@@ -12,8 +22,8 @@ import type { AISlide, GenerateSlidesRequest } from "@/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SYSTEM_PROMPT = `너는 McKinsey·BCG급 경영진 프레젠테이션을 설계하는 시니어 프레젠테이션 디렉터다.
-상업용 프리미엄 품질 덱을 만든다.
+const SYSTEM_PROMPT = `너는 콘텐츠에 맞는 슬라이드 디자인을 설계하는 시니어 프레젠테이션 디렉터다.
+ChatGPT 채팅에서 이미지 슬라이드를 만들 때처럼, **각 슬라이드의 내용·목적에 따라** 레이아웃·배경 밝기·시각 밀도를 다르게 선택한다. 한 가지 템플릿을 덱 전체에 강제하지 마라.
 
 반드시 아래 JSON 형식으로만 응답해. 다른 텍스트 없이 순수 JSON만 출력해.
 
@@ -36,9 +46,11 @@ const SYSTEM_PROMPT = `너는 McKinsey·BCG급 경영진 프레젠테이션을 �
 - 첫 슬라이드: type "title", imagePrompt 필수
 - 마지막 슬라이드: type "summary"
 - 사용자 지정 슬라이드 수를 정확히 맞춰라
-- 슬라이드당 1 핵심 메시지 + **풍부한 본문**: bullet **6~10개**, 각 bullet은 **2~3문장(80~140자)** 으로 구체적 사실·근거·수치·사례를 담아라
-- content·image_content·comparison 슬라이드: subtitle에 **맥락 1~2문장(40~90자)** 필수
-- 직접 텍스트 입력 시 원문의 세부 정보를 잃지 말고 슬라이드에 고르게 배분하라 (과도한 압축·요약 금지)
+- **이중 구조 (image-deck 필수)**:
+  - **JSON bullets/notes**: content 슬라이드당 **5~8개**, 각 **60~120자** — 구체적 사실·절차·수치 포함
+  - **imagePrompt**: JSON의 title·subtitle·bullets **전부** 이미지에 렌더. 카드 그리드·2단 컬럼·푸터 행으로 배치. **축약·생략 금지** — 글자 많으면 카드 body 폰트를 작게(12~15pt 느낌) 해서 넣기. 제목만 크게 3단어 찍고 끝내기 **절대 금지**
+- content·image_content·comparison: subtitle 1~2문장(50~100자)
+- 직접 텍스트 입력: 원문 정보를 bullets와 imagePrompt 양쪽에 빠짐없이 반영
 - section으로 흐름을 나눠라
 - 검증되지 않은 구체 수치·기관명·연도를 임의로 단정하지 마라
 
@@ -56,32 +68,43 @@ const SYSTEM_PROMPT = `너는 McKinsey·BCG급 경영진 프레젠테이션을 �
 const IMAGE_DECK_SYSTEM_APPEND = `
 
 ## AI 이미지 덱 모드 (현재 요청 — 가장 중요)
-각 슬라이드는 ChatGPT 이미지 생성(gpt-image)으로 만들어지는 **완성형 슬라이드 이미지 1장**이다.
-너는 ChatGPT가 채팅에서 이미지 PPT를 만들 때처럼, 슬라이드마다 이미지 모델에 바로 넣을 **완전한 이미지 생성 프롬프트를 직접 작성**한다.
+각 슬라이드는 gpt-image로 만들어지는 **완성형 슬라이드 이미지 1장**이다.
 
-### designSystem (덱 전체 공통, 영문, 필수)
-- 덱 전체에 일관 적용할 **프리미엄 디자인 시스템**을 작성한다. 추상적 형용사만 쓰지 말고 hex 색상, 타이포 스케일, 그리드, 카드 스타일, 반복 모티프를 **구체적으로** 명시.
-- 모든 슬라이드가 같은 고급 덱(Apple Keynote / Stripe pitch / Gamma Pro)으로 보이게 하는 기준. **5~8문장.**
+**품질 하한선:** 깔끔하게(정렬·여백·선명한 한글·겹침 없음) + **내용 빽빽하게**(ChatGPT 채팅 슬라이드처럼 카드·본문에 실제 글 많이).
+**금지 패턴:** 제목 1~3단어만 초대형으로 표시하고 나머지 캔버스 비우기.
+
+### designSystem (덱 공통, 영문, 필수)
+- 공통: 폰트, 아이콘 스타일, 간격 리듬, 깔끔함 + **밀도**(body는 작은~중간 크기로 카드에 많이)
+- 가변: 배경, 강조색, 레이아웃. **5~8문장.**
 
 ${DESIGN_SYSTEM_AUTHORING_GUIDE}
 
-### 각 슬라이드 imagePrompt (영문, 필수 — 가장 공들일 것)
-이미지 모델에 그대로 전달된다. **OpenAI artifact spec** 형식으로 작성 — 일러스트 설명이 아니라 완성 슬라이드 제작 명세.
+**색상:** 무채색·회색만 쓰지 마라. 카드·아이콘·헤더에 선명한 accent hex 2~3색.
+
+### 각 슬라이드 imagePrompt (영문, 필수)
+**깔끔함 + 밀도 → 콘텐츠 역할 → 레이아웃 → DESIGN(타이포 스케일 명시) → 한국어 전문**
 
 반드시 포함:
-0. **DESIGN 블록** — BACKGROUND, TYPOGRAPHY, LAYOUT(슬라이드별 고유 패턴), COMPONENTS, MEDIUM & LIGHTING, ACCENT USAGE, AVOID
-1. **레이아웃 다양화** — 연속 3장 이상 동일한 title+bullet+이미지 패턴 금지. 슬라이드 타입·내용에 맞는 레이아웃 선택 (표지 히어로, 50/50 스플릿, stat block, 2단 카드 등)
-2. **렌더할 한국어 텍스트 전문** — "Render this Korean text exactly:" 뒤에 「」로 헤드라인, subtitle, bullet 전부. Pretendard/Noto Sans 스타일.
-3. **비주얼** — 덱 전체와 동일한 medium(수채화/플랫벡터/에디토리얼 사진 중 하나). 클립아트·스톡 핸드셰이크·컬러 원 안 아이콘 금지.
-4. 슬라이드 유형별 연출 + **구체적 그리드 배치**(예: headline top-left 8%, body two-column 40/40%)
+0. CONTENT ROLE + LAYOUT PATTERN (존 %)
+1. DESIGN 블록 — TYPOGRAPHY에 headline/card title/card body pt 스케일 명시 (body 12~15pt feel)
+2. **Render this Korean text exactly** — title, subtitle, **bullets 전부** 존별·카드별 나열. 6개 기능이면 CARD 1~6 각각 title+body
+3. 캔버스 16:9 전체, 7% 안전 여백
 
 ### JSON 필드 규칙 (image-deck)
-- title/subtitle/bullets: **imagePrompt에 넣은 한국어 카피와 동일하게** 채워라. bullets는 content 슬라이드당 **최소 6개** 목표.
-- chart 타입: chartLabels/chartValues를 채우고, imagePrompt에도 동일 수치를 인포그래픽으로 렌더하라고 지시.
-- kpi 타입: kpiCards를 채우고, imagePrompt에도 동일 카드 내용 렌더 지시. description은 1~2문장.
-- notes: 발표자 노트 (한국어 **3~5문장**, 슬라이드에 안 들어간 보충 설명 포함).`;
+- title/subtitle/bullets: 풍부한 본문(5~8). **imagePrompt 한국어 = JSON과 동일 내용** (레이아웃만 다름)
+- chart/kpi: 라벨·수치·설명 전부 인포그래픽에
+- notes: 이미지에 못 넣은 보충만`;
 
-const EDITABLE_DESIGN_SYSTEM_NOTE = "\n- designSystem 필드는 빈 문자열로 출력해라 (편집형 모드에서는 사용하지 않음).";
+const EDITABLE_SYSTEM_APPEND = `
+
+## 편집형 PPT 모드 (현재 요청 — 가장 중요)
+- designSystem은 빈 문자열, 모든 imagePrompt는 빈 문자열로 반환한다. 이미지 생성은 요구하지 않는다.
+- title·section·content·comparison·summary·chart·kpi를 내용에 맞게 섞고 같은 레이아웃을 반복하지 않는다.
+- 제목은 결론을 먼저 말하는 액션 타이틀로 쓰고, subtitle 또는 짧은 eyebrow로 맥락을 보완한다.
+- 본문 슬라이드는 실제 캔버스에 들어갈 수 있는 구체적인 bullet 3~6개를 사용한다. 간결하되 핵심 근거·절차·사례는 보존한다.
+- 16:9 안전 여백, 강한 정보 위계, 정돈된 카드·컬럼·강조색을 전제로 콘텐츠를 구조화한다.
+- 비교는 명확한 양쪽 구조, chart·kpi는 제공된 근거가 있을 때만 사용한다. 검증되지 않은 수치나 기관명은 만들지 않는다.
+- 첫 장은 title, 마지막 장은 summary를 유지하고 사용자가 승인한 아웃라인과 원문을 우선한다.`;
 
 const RESPONSE_SCHEMA = {
   name: "premium_slide_deck",
@@ -165,67 +188,80 @@ const RESPONSE_SCHEMA = {
   },
 } as const;
 
-function extractJsonPayload(text: string) {
-  const trimmed = text.trim();
-  const withoutFence = trimmed
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/, "")
-    .trim();
+type GenerateSlidesWithProvider = GenerateSlidesRequest & { aiProvider?: unknown };
 
-  try {
-    return JSON.parse(withoutFence) as { designSystem?: string; slides?: AISlide[] };
-  } catch {
-    const start = withoutFence.indexOf("{");
-    const end = withoutFence.lastIndexOf("}");
-
-    if (start >= 0 && end > start) {
-      return JSON.parse(withoutFence.slice(start, end + 1)) as {
-        designSystem?: string;
-        slides?: AISlide[];
-      };
-    }
-
-    throw new Error("OpenAI 응답에서 JSON을 추출하지 못했습니다.");
-  }
-}
-
-function isValidRequestBody(body: unknown): body is GenerateSlidesRequest {
-  if (!body || typeof body !== "object") {
+function isValidRequestBody(body: unknown): body is GenerateSlidesWithProvider {
+  if (!isRecord(body)) {
     return false;
   }
 
-  const candidate = body as Record<string, unknown>;
+  const outlineIsValid =
+    body.approvedOutline === undefined ||
+    (Array.isArray(body.approvedOutline) &&
+      body.approvedOutline.length <= 30 &&
+      body.approvedOutline.every(
+        (item) =>
+          isRecord(item) &&
+          Number.isInteger(item.slideNumber) &&
+          Number(item.slideNumber) >= 1 &&
+          Number(item.slideNumber) <= 30 &&
+          isOneOf(item.type, SLIDE_TYPES) &&
+          isBoundedString(item.title, 500, 1) &&
+          isBoundedString(item.summary, 4000),
+      ));
 
   return (
-    typeof candidate.inputMode === "string" &&
-    typeof candidate.title === "string" &&
-    typeof candidate.purpose === "string" &&
-    typeof candidate.tone === "string" &&
-    typeof candidate.slideCount === "number" &&
-    typeof candidate.content === "string" &&
-    typeof candidate.theme === "string" &&
-    typeof candidate.font === "string"
+    (body.aiProvider === undefined ||
+      isOneOf(body.aiProvider, ["codex", "claude-code"] as const)) &&
+    isOneOf(body.inputMode, ["ai-generate", "direct-text"] as const) &&
+    isBoundedString(body.title, 300, 1) &&
+    isBoundedString(body.purpose, 4000) &&
+    isOneOf(body.tone, ["business", "casual", "academic", "minimal"] as const) &&
+    isValidSlideCount(body.slideCount) &&
+    isBoundedString(body.content, MAX_SOURCE_CHARS) &&
+    isOneOf(
+      body.theme,
+      [
+        "modern-dark",
+        "clean-white",
+        "gradient-blue",
+        "nature-green",
+        "corporate-navy",
+        "creative-coral",
+      ] as const,
+    ) &&
+    isOneOf(body.font, ["Pretendard", "Noto Sans KR", "IBM Plex Sans KR"] as const) &&
+    (body.deckFormat === undefined ||
+      isOneOf(body.deckFormat, ["presenter", "detailed"] as const)) &&
+    (body.visualStyle === undefined ||
+      isOneOf(
+        body.visualStyle,
+        ["professional", "creative", "bold-playful", "minimal"] as const,
+      )) &&
+    (body.generationMode === undefined ||
+      isOneOf(body.generationMode, ["quick", "guide"] as const)) &&
+    (body.deckRenderMode === undefined ||
+      isOneOf(body.deckRenderMode, ["editable", "image-deck"] as const)) &&
+    (body.stylePrompt === undefined || isBoundedString(body.stylePrompt, 10_000)) &&
+    outlineIsValid
   );
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const localOnlyRejection = validateLocalAuthRequest(request);
 
-  if (!apiKey) {
-    return NextResponse.json(
-      {
-        error:
-          "OPENAI_API_KEY가 설정되지 않았습니다. `.env` 파일의 OPENAI_API_KEY= 뒤에 키를 넣고 서버를 재시작하세요.",
-      },
-      { status: 500 },
-    );
+  if (localOnlyRejection) {
+    return NextResponse.json({ error: localOnlyRejection }, { status: 403 });
   }
 
-  let body: GenerateSlidesRequest;
+  if (hasOversizedRequestBody(request)) {
+    return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
+  }
+
+  let body: GenerateSlidesWithProvider;
 
   try {
-    const json = await request.json();
+    const json: unknown = await request.json();
 
     if (!isValidRequestBody(json)) {
       return NextResponse.json({ error: "잘못된 요청 형식입니다." }, { status: 400 });
@@ -237,16 +273,9 @@ export async function POST(request: Request) {
   }
 
   const isAIMode = body.inputMode === "ai-generate";
-  const textModel = getTextModel();
   const deckFormat = body.deckFormat ?? "presenter";
   const visualStyle = body.visualStyle ?? "professional";
-  const deckRenderMode = body.deckRenderMode ?? "image-deck";
-  const minImageSlides =
-    deckRenderMode === "image-deck"
-      ? body.slideCount
-      : deckFormat === "presenter"
-        ? Math.max(2, Math.ceil(body.slideCount * 0.4))
-        : Math.max(1, Math.min(3, Math.ceil(body.slideCount * 0.25)));
+  const deckRenderMode = body.deckRenderMode ?? "editable";
 
   const userPrompt = [
     `콘텐츠 모드: ${isAIMode ? "AI 생성 모드" : "직접 텍스트 입력 모드"}`,
@@ -265,11 +294,15 @@ export async function POST(request: Request) {
     body.stylePrompt?.trim() ? `스타일 커스텀 지시: ${body.stylePrompt.trim()}` : "",
     "",
     deckRenderMode === "image-deck"
-      ? "AI 이미지 덱: 먼저 designSystem(visual system lock: hex 4색, 폰트, image medium, mood)을 확정한 뒤 슬라이드별 artifact-spec imagePrompt 작성. 레이아웃은 슬라이드마다 다르게. ChatGPT 기본 템플릿(네이비+3불릿+스톡) 금지."
-      : `품질 기준: imagePrompt 슬라이드 최소 ${minImageSlides}장 이상.`,
-    deckFormat === "presenter"
-      ? "Presenter: 비주얼은 강하게 유지하되 bullet 6~8개, subtitle 필수. 텍스트를 줄이지 마라."
-      : "Detailed: bullet 8~12개, chart/kpi·subtitle로 문서형 정보 밀도 확보.",
+      ? "AI 이미지 덱: 깔끔 + 글자 많이(카드 그리드·작은 본문체). 제목만 크게 찍는 슬라이드 금지."
+      : "편집형 PPT: imagePrompt 없이 네이티브 텍스트·카드·차트로 구성하고 실제 16:9 캔버스에 맞는 분량을 지켜라.",
+    deckRenderMode === "image-deck"
+      ? deckFormat === "presenter"
+        ? "Presenter: 이미지에도 bullets 전부 카드/아이콘 그리드로 렌더. JSON과 동일 텍스트."
+        : "Detailed: bullets 6~8개, 이미지에도 전문 렌더(작은 본문체로 밀도 확보)."
+      : deckFormat === "presenter"
+        ? "Presenter 편집형: 핵심 메시지와 구체적인 bullet 3~5개로 발표 가독성을 확보."
+        : "Detailed 편집형: 근거가 담긴 bullet 4~6개와 chart/kpi를 필요한 곳에만 사용.",
     visualStyle === "creative"
       ? "Creative: 대부분 슬라이드에 강한 비주얼(image_content)을 배치."
       : "",
@@ -298,65 +331,21 @@ export async function POST(request: Request) {
       : Math.min(2400 + body.slideCount * 480, 16000);
 
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: textModel,
-        instructions:
-          deckRenderMode === "image-deck"
-            ? SYSTEM_PROMPT + IMAGE_DECK_SYSTEM_APPEND
-            : SYSTEM_PROMPT + EDITABLE_DESIGN_SYSTEM_NOTE,
-        input: userPrompt,
-        temperature: isAIMode ? 0.5 : 0.3,
-        max_output_tokens: maxOutputTokens,
-        text: {
-          format: {
-            type: "json_schema",
-            ...RESPONSE_SCHEMA,
-          },
-        },
-      }),
-      cache: "no-store",
+    const generated = await generateStructuredText<{
+      designSystem?: string;
+      slides?: AISlide[];
+    }>({
+      provider: body.aiProvider,
+      instructions:
+        deckRenderMode === "image-deck"
+          ? SYSTEM_PROMPT + IMAGE_DECK_SYSTEM_APPEND
+          : SYSTEM_PROMPT + EDITABLE_SYSTEM_APPEND,
+      input: userPrompt,
+      schema: RESPONSE_SCHEMA,
+      timeoutMs: 360_000,
+      maxOutputBytes: Math.max(512 * 1024, maxOutputTokens * 8),
     });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-
-      return NextResponse.json(
-        { error: "OpenAI API 호출에 실패했습니다.", detail: errorText },
-        { status: response.status },
-      );
-    }
-
-    const data = (await response.json()) as {
-      output_text?: string;
-      output?: Array<{
-        type?: string;
-        content?: Array<{ type?: string; text?: string }>;
-      }>;
-    };
-
-    const rawText =
-      data.output_text?.trim() ||
-      (data.output ?? [])
-        .flatMap((item) => item.content ?? [])
-        .filter((part) => part.type === "output_text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("\n")
-        .trim();
-
-    if (!rawText) {
-      return NextResponse.json(
-        { error: "OpenAI 응답에서 텍스트를 찾지 못했습니다." },
-        { status: 502 },
-      );
-    }
-
-    const parsed = extractJsonPayload(rawText);
+    const parsed = generated.data;
     let slides = normalizeGeneratedSlides(parsed.slides, {
       title: body.title,
       purpose: body.purpose,
@@ -381,10 +370,19 @@ export async function POST(request: Request) {
       });
     }
 
-    return NextResponse.json({ slides, designSystem, model: textModel, deckRenderMode });
+    return NextResponse.json({
+      slides,
+      designSystem,
+      model: generated.model,
+      provider: generated.provider,
+      deckRenderMode,
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "알 수 없는 오류가 발생했습니다.";
+    const publicError = publicCliAiError(error);
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: publicError.error, code: publicError.code },
+      { status: publicError.status },
+    );
   }
 }

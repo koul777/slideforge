@@ -1,6 +1,7 @@
-import type { DeckFormat, DeckRenderMode, GeneratedSlide, SlideType, Tone, VisualStyle, ThemeId } from "@/types";
+import type { AIProvider, DeckFormat, DeckRenderMode, GeneratedSlide, SlideType, Tone, VisualStyle, ThemeId } from "@/types";
 
 interface RegenerateSlideOptions {
+  aiProvider: AIProvider;
   slide: GeneratedSlide;
   deckTitle: string;
   purpose: string;

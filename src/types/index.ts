@@ -2,6 +2,9 @@
 
 export type InputMode = "ai-generate" | "direct-text";
 
+/** 로컬 CLI 구독 로그인을 사용하는 텍스트 생성 공급자 */
+export type AIProvider = "codex" | "claude-code";
+
 export type Tone = "business" | "casual" | "academic" | "minimal";
 
 /** 발표자 슬라이드 vs 상세 덱 */
@@ -80,6 +83,8 @@ export interface GeneratedSlide {
   notes: string;
   imagePrompt?: string;
   imageData?: string;
+  /** true면 이미지는 배경만, 제목·bullet은 편집 가능한 텍스트 레이어로 표시 */
+  textOverlayMode?: boolean;
   chart?: ChartSpec;
   kpiCards?: KpiCard[];
 }
@@ -99,6 +104,7 @@ export interface AISlide {
 }
 
 export interface GenerateSlidesRequest {
+  aiProvider?: AIProvider;
   inputMode: InputMode;
   title: string;
   purpose: string;
@@ -116,6 +122,7 @@ export interface GenerateSlidesRequest {
 }
 
 export interface GenerateOutlineRequest {
+  aiProvider?: AIProvider;
   inputMode: InputMode;
   title: string;
   purpose: string;
@@ -149,6 +156,7 @@ export interface ExportPptxRequest {
 
 export interface SlideWizardData {
   currentStep: SlideStep;
+  aiProvider: AIProvider;
   inputMode: InputMode;
   title: string;
   purpose: string;

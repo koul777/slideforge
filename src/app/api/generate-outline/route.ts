@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
 
-import { getTextModel } from "@/lib/openai-models";
+import {
+  hasOversizedRequestBody,
+  isBoundedString,
+  isOneOf,
+  isValidSlideCount,
+  MAX_SOURCE_CHARS,
+} from "@/lib/ai-request-validation";
+import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import type { GenerateOutlineRequest, OutlineSlide } from "@/types";
 
 export const runtime = "nodejs";
@@ -44,29 +52,9 @@ const OUTLINE_SCHEMA = {
   },
 } as const;
 
-function extractJsonPayload(text: string) {
-  const trimmed = text.trim();
-  const withoutFence = trimmed
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/, "")
-    .trim();
+type GenerateOutlineWithProvider = GenerateOutlineRequest & { aiProvider?: unknown };
 
-  try {
-    return JSON.parse(withoutFence) as { outline?: OutlineSlide[] };
-  } catch {
-    const start = withoutFence.indexOf("{");
-    const end = withoutFence.lastIndexOf("}");
-
-    if (start >= 0 && end > start) {
-      return JSON.parse(withoutFence.slice(start, end + 1)) as { outline?: OutlineSlide[] };
-    }
-
-    throw new Error("OpenAI 응답에서 JSON을 추출하지 못했습니다.");
-  }
-}
-
-function isValidBody(body: unknown): body is GenerateOutlineRequest {
+function isValidBody(body: unknown): body is GenerateOutlineWithProvider {
   if (!body || typeof body !== "object") {
     return false;
   }
@@ -74,23 +62,35 @@ function isValidBody(body: unknown): body is GenerateOutlineRequest {
   const candidate = body as Record<string, unknown>;
 
   return (
-    typeof candidate.inputMode === "string" &&
-    typeof candidate.title === "string" &&
-    typeof candidate.purpose === "string" &&
-    typeof candidate.tone === "string" &&
-    typeof candidate.slideCount === "number" &&
-    typeof candidate.content === "string"
+    isOneOf(candidate.inputMode, ["ai-generate", "direct-text"] as const) &&
+    isBoundedString(candidate.title, 300, 1) &&
+    isBoundedString(candidate.purpose, 4000) &&
+    isOneOf(candidate.tone, ["business", "casual", "academic", "minimal"] as const) &&
+    isValidSlideCount(candidate.slideCount) &&
+    isBoundedString(candidate.content, MAX_SOURCE_CHARS) &&
+    (candidate.deckFormat === undefined ||
+      isOneOf(candidate.deckFormat, ["presenter", "detailed"] as const)) &&
+    (candidate.visualStyle === undefined ||
+      isOneOf(
+        candidate.visualStyle,
+        ["professional", "creative", "bold-playful", "minimal"] as const,
+      )) &&
+    (candidate.stylePrompt === undefined || isBoundedString(candidate.stylePrompt, 10_000))
   );
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const localOnlyRejection = validateLocalAuthRequest(request);
 
-  if (!apiKey) {
-    return NextResponse.json({ error: "OPENAI_API_KEY가 설정되지 않았습니다." }, { status: 500 });
+  if (localOnlyRejection) {
+    return NextResponse.json({ error: localOnlyRejection }, { status: 403 });
   }
 
-  let body: GenerateOutlineRequest;
+  if (hasOversizedRequestBody(request)) {
+    return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
+  }
+
+  let body: GenerateOutlineWithProvider;
 
   try {
     const json = await request.json();
@@ -107,7 +107,6 @@ export async function POST(request: Request) {
   const deckFormat = body.deckFormat ?? "presenter";
   const visualStyle = body.visualStyle ?? "professional";
   const isAIMode = body.inputMode === "ai-generate";
-  const textModel = getTextModel();
 
   const instructions = `너는 프레젠테이션 구조를 설계하는 시니어 컨설턴트다.
 슬라이드를 아직 만들지 말고, ${body.slideCount}장 분량의 아웃라인만 JSON으로 제시한다.
@@ -136,60 +135,26 @@ export async function POST(request: Request) {
     .join("\n");
 
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: textModel,
-        instructions,
-        input: userPrompt,
-        temperature: 0.4,
-        max_output_tokens: Math.min(800 + body.slideCount * 80, 4000),
-        text: {
-          format: {
-            type: "json_schema",
-            ...OUTLINE_SCHEMA,
-          },
-        },
-      }),
-      cache: "no-store",
+    const generated = await generateStructuredText<{ outline?: OutlineSlide[] }>({
+      provider: body.aiProvider,
+      instructions,
+      input: userPrompt,
+      schema: OUTLINE_SCHEMA,
+      timeoutMs: 180_000,
+      maxOutputBytes: 512 * 1024,
     });
+    const outline = (generated.data.outline ?? []).slice(0, body.slideCount);
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      return NextResponse.json(
-        { error: "아웃라인 생성에 실패했습니다.", detail: errorText },
-        { status: response.status },
-      );
-    }
-
-    const data = (await response.json()) as {
-      output_text?: string;
-      output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
-    };
-
-    const rawText =
-      data.output_text?.trim() ||
-      (data.output ?? [])
-        .flatMap((item) => item.content ?? [])
-        .filter((part) => part.type === "output_text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("\n")
-        .trim();
-
-    if (!rawText) {
-      return NextResponse.json({ error: "아웃라인 응답이 비어 있습니다." }, { status: 502 });
-    }
-
-    const parsed = extractJsonPayload(rawText);
-    const outline = (parsed.outline ?? []).slice(0, body.slideCount);
-
-    return NextResponse.json({ outline, model: textModel });
+    return NextResponse.json({
+      outline,
+      model: generated.model,
+      provider: generated.provider,
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "알 수 없는 오류";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const publicError = publicCliAiError(error);
+    return NextResponse.json(
+      { error: publicError.error, code: publicError.code },
+      { status: publicError.status },
+    );
   }
 }

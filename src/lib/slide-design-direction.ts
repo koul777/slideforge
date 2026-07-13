@@ -1,145 +1,153 @@
 import type { SlideType, ThemeId, VisualStyle } from "@/types";
 
 /**
- * Design direction synthesized from:
- * - OpenAI GPT Image Prompting Guide §4.10 (artifact spec, not illustration)
- * - Alai "Best ChatGPT Prompts for Presentations" (visual system lock, layout-per-slide, block defaults)
- * - Penchan AI presentation tips (avoid blue-purple AI gradient trap, explicit hex)
- * - Pingax master-prompt pattern (consistent style directives across deck)
+ * Content-adaptive layout + non-negotiable cleanliness floor.
+ * User reference slides = minimum "clean" quality bar, not a fixed template to copy.
  */
+
+/** 최소 깔끔함 기준 — 예시 이미지가 보여준 품질 하한선 (레이아웃·색상 강제 아님) */
+export const CLEANLINESS_QUALITY_FLOOR = `
+### NON-NEGOTIABLE CLEANLINESS FLOOR (minimum quality — every slide)
+The reference standard is **polished, readable, well-organized** — like a good ChatGPT chat slide.
+Color (light/dark) and layout (grid, split, hero) vary by content — but cleanliness never drops below this:
+
+1. **Hierarchy** — clear title → subhead → body zones; viewer knows what to read first
+2. **Alignment** — elements snap to a grid; equal card sizes; consistent gutters (16–24px feel)
+3. **Spacing** — generous padding inside boxes; nothing cramped or touching edges
+4. **Typography** — Pretendard/Noto Sans Korean, even weights, high contrast, zero garbled or misspelled characters
+5. **Structure** — lists use numbered badges or bullets; related items grouped in cards or columns
+6. **Icons** — simple flat icons that match meaning (optional but if used, consistent style)
+7. **Integrity** — full 16:9 canvas visible, 7% safe margins, NO cropped text, NO overlapping lines, NO duplicate sentences
+8. **Restraint** — no clip art, stock handshakes, neon gradients, decorative clutter, watermarks
+9. **Color** — use **2~3 saturated accent hex colors** (blue, green, gold, teal, coral) on cards, icons, headers, borders. FORBIDDEN: washed-out **achromatic / grayscale-only** slides unless user explicitly chose minimal style
+
+**DENSITY (equally important):** ChatGPT reference slides pack substantial Korean text — title + intro + 4~8 card items (each with title + 1~2 lines) + optional footer rows. Achieve density via **smaller body type in structured cards**, NOT via leaving the slide empty. FORBIDDEN: 1~3 giant headline words on an otherwise blank slide.
+`.trim();
 
 /** GPT 텍스트 단계 — designSystem / imagePrompt 작성용 (영문) */
 export const DESIGN_SYSTEM_AUTHORING_GUIDE = `
-### Design quality bar (mandatory — equal priority to content)
-Write every imagePrompt like an **artifact spec** (OpenAI): name the exact deliverable, canvas (16:9 landscape), hierarchy zones, real Korean text to render, and visual language. Not a vague illustration brief.
+${CLEANLINESS_QUALITY_FLOOR}
 
-Reference quality: Apple Keynote, Stripe Series A deck, YC pitch slide, Gamma Pro, Linear marketing — never default ChatGPT navy-blue template, never clipart.
+### Layout: content-driven (not one fixed template)
+Pick layout and palette from what each slide communicates. User theme is a hint.
+Before DESIGN block, include: "CONTENT ROLE: [brief]" and "LAYOUT PATTERN: [zones with %]".
 
-**STEP 1 — Lock visual system in designSystem BEFORE any slide (Alai pattern):**
-- Primary color: [hex] | Accent color: [hex] | Background: [hex] | Text: [hex]
-- Heading font feel: [Inter / Pretendard / SF Pro — bold, tight tracking]
-- Body font feel: [same family — regular, line-height 1.55]
-- Image medium: [flat vector / soft watercolor / editorial photography / soft-isometric 3D] — ONE medium for entire deck
-- Visual mood: [clean editorial / warm handcrafted / bold poster / executive briefing]
-- Deck motif: repeating badge (chapter number pill, corner accent line, gradient orb) on every slide
+Examples (pick what fits — do not force one style on the whole deck):
+- Feature/capability list → numbered card grid
+- Process/how-to → step strip or timeline
+- Comparison → two equal columns
+- Data/metrics → stat blocks or clean infographic
+- Story → text + illustration split
+- Section break → large chapter title, minimal text
 
-Avoid the AI-default trap (Penchan): no generic blue-purple gradient on dark background unless user explicitly requests it. Prefer low-saturation professional palettes with explicit hex.
+**designSystem (5~8 sentences):** shared font family, icon style, spacing rhythm, and the cleanliness floor above. Note which palette moods fit which content types — hex examples welcome.
 
-**designSystem must define (specific, not vague):**
-1. **Palette** — exact hex for canvas, surface/card, primary text, accent (max 4). Example pairs: #0B1426 + #C9A227; #FAFAF9 + #3B82F6; #111827 + #60A5FA.
-2. **Typography** — scale: headline ~40-56pt feel, subhead ~20-24pt, body ~14-18pt. Korean: Pretendard or Noto Sans style, even stroke weight.
-3. **Layout grid** — 12-column, 5-7% safe margins. Dense text → two-column cards or stat blocks, never one overflowing column.
-4. **Visual language** — thin-line icons (not icons inside colored circles), flat/soft-isometric vector, frosted panels, 1px borders, soft shadows. One hero visual per slide.
-5. **Consistency rule** — same medium, mood, and motif on ALL slides including regenerations.
+**Each imagePrompt structure (English):**
 
-**Each imagePrompt MUST follow this structure (English):**
+CONTENT ROLE: [what this slide communicates]
+LAYOUT PATTERN: [grid zones with %]
 
 DESIGN:
-- BACKGROUND: [specific treatment — e.g. clean white #FFFFFF, NOT generic gradient]
-- TYPOGRAPHY: [font feel, sizes, colors, placement zones]
-- LAYOUT: [named pattern — see layout variety below; grid zones with %]
-- COMPONENTS: [cards, charts, icons — style]
-- MEDIUM & LIGHTING: [flat vector / watercolor / studio photo + lighting mood]
-- ACCENT USAGE: [sparingly — highlights, chart bars, badges only]
-- AVOID: [see blocklist below]
+- BACKGROUND, TYPOGRAPHY, LAYOUT, COMPONENTS, MEDIUM, ACCENT USAGE, AVOID
 
 Render this Korean text exactly:
-- Put every Korean string in 「」or quotes. Headline, subtitle, all bullets verbatim.
-- For difficult spellings, letter-by-letter is acceptable.
-- Use semi-opaque text panels if background is busy.
-
-**Layout variety (Alai — do NOT repeat title+bullets+image on every slide):**
-- title: full-bleed hero, headline bottom-left or center-left
-- section: large chapter number + title, minimal text, accent band
-- content: split 55/45 text/visual OR two-column card grid OR icon + headline rows
-- chart/kpi: stat block with 3 large numbers OR custom infographic (not Excel default)
-- comparison: 50/50 before/after columns in separate cards
-- summary: numbered takeaway cards or horizontal strip
-- Rule: no identical layout pattern on more than 2 consecutive slides.
-
-**Block ChatGPT corporate defaults (Alai blocklist):**
-- No icons inside colored circles
-- No glossy corporate stock photos, business handshakes, smiling-at-camera
-- No "Mission / Vision / Values" template framing unless content requires it
-- No clip art, 3D WordArt, neon, rainbow gradients, heavy drop shadows
-- No decorative clutter, watermarks, lorem ipsum, garbled Korean characters
-- No generic "three bullet + random image right" on every slide
+- Include **substantive content** — title, subtitle/intro, and **all bullets** from JSON, placed in layout zones (HEADER, INTRO, CARD 1…N, FOOTER rows)
+- Feature/list slides: up to **8 cards**, each with **title (≤18 chars) + body (1~2 lines, ≤80 chars)** — render full meaning, do not omit bullets
+- Typography scale in DESIGN block: headline ~32–40pt feel, card title ~16–18pt, card body ~12–15pt — body text stays readable but NOT oversized display type
+- Copy spelling verbatim in 「」 — no paraphrase
+- If text is long, use **smaller font + more cards/columns** — never drop content to show only a giant title
 `.trim();
 
 /** OpenAI §4.10 — productivity / slide image constraints */
 export const OPENAI_SLIDE_ARTIFACT_RULES = [
   "Deliverable: one finished 16:9 landscape presentation slide image with all text rendered inside.",
-  "Include real text and data directly in the prompt — do not summarize text as 'add bullet points'.",
-  "Readable typography, polished spacing, clear hierarchy (title / body / data / caption zones).",
-  "quality=high required when slide contains small text, dense bullets, chart labels, or footnotes.",
+  "Must meet cleanliness floor: aligned grid, clear hierarchy, generous padding, legible Korean, no overlap or crop.",
+  "Layout follows slide content; include real text structured by zones (header, cards, body, footer as needed).",
+  "quality=high when slide has small text, multiple cards, or chart labels.",
   "Constraints: no watermark, no extra text beyond spec, no logos/trademarks unless specified.",
 ].join("\n");
 
 /** 이미지 모델에 항상 덧붙이는 품질 푸터 */
 export const IMAGE_RENDER_QUALITY_FOOTER = [
-  "[RENDER QUALITY — OpenAI artifact spec]",
+  "[RENDER QUALITY — clean + dense]",
   OPENAI_SLIDE_ARTIFACT_RULES,
-  "Aesthetic: Series A / YC pitch-deck quality — highly readable text, clear data hierarchy, polished spacing, professional visual language.",
-  "Korean typography: sharp Pretendard/Noto Sans style, high contrast, perfectly legible.",
-  "Avoid: clip art, stock photography, overdesigned gradients/shadows, decorative elements, generic templates.",
-  "Preserve deck design system exactly — this slide must match sibling slides in palette, font, and motif.",
+  "Density: render full slide content (title + intro + all bullet/card text). Use small-medium body type in cards — NOT giant headline-only slides.",
+  "Canvas: full 16:9, 7% safe margins. No cropped, overlapping, or duplicated text.",
+  "Korean: Pretendard/Noto Sans, verbatim copy, correct spelling. quality=high.",
+  "Color: vivid accent palette on cards and icons — not grayscale-only.",
+  "Avoid: clip art, stock photos, empty slides with 2-3 oversized words, monochrome washed-out design.",
 ].join("\n");
 
 const THEME_DESIGN_HINTS: Record<ThemeId, string> = {
   "modern-dark":
-    "Dark canvas #0F172A, elevated panels #1E293B, text #F8FAFC, accent cyan #22D3EE. Cinematic low-key lighting, subtle glow on accent elements.",
+    "Hint: use dark canvas (#0F172A) for emphasis/closing slides; prefer light cards for dense feature lists.",
   "clean-white":
-    "Off-white canvas #FAFAF9, cards #FFFFFF with hairline #E7E5E4 borders, text #1C1917, accent slate blue #3B82F6. Editorial magazine whitespace — preferred over AI purple-gradient default.",
+    "Hint: light informational slides (#FAFAF9 / #FFFFFF) for announcements and feature grids; blue #2563EB + green #16A34A accents work well.",
   "gradient-blue":
-    "Soft sky #E0F2FE to indigo #1E3A8A gradient (controlled, not neon), white headline, electric blue #2563EB accents. Product-launch energy.",
+    "Hint: product-launch energy on title/hero slides; switch to clean white for feature-detail slides.",
   "nature-green":
-    "Deep forest #14532D to sage #DCFCE7 gradient, cream #FFFBEB text panels, accent emerald #10B981. Organic rounded shapes.",
+    "Hint: organic greens for sustainability/HR/wellness content; white cards for readability.",
   "corporate-navy":
-    "Navy #0B1F3A canvas, gold #D4AF37 accent rules, warm white #F5F5F4 text. Boardroom gravitas.",
+    "Hint: navy (#0B1F3A) for executive takeaways only — do NOT force navy on every slide; use white for tool guides and notices.",
   "creative-coral":
-    "Warm coral #F97316 to peach #FED7AA gradient, charcoal #1C1917 text on light panels, accent violet #7C3AED sparingly.",
+    "Hint: warm accents for creative pitches; calm white base when content is instructional.",
 };
 
 const VISUAL_STYLE_DESIGN_HINTS: Record<VisualStyle, string> = {
   professional:
-    "Medium: flat vector + thin-line icons. Mood: McKinsey/BCG executive briefing. Lighting: clean studio, soft shadows.",
+    "Tone: polished corporate — layout still content-driven (flyer, grid, steps, chart as needed). Flat icons, clean spacing.",
   creative:
-    "Medium: editorial illustration or soft watercolor. Mood: Behance feature / magazine poster. Lighting: dramatic but controlled.",
+    "Tone: editorial illustration where story slides need it; revert to clean grids for factual feature lists.",
   "bold-playful":
-    "Medium: rounded flat illustration. Mood: modern workshop pitch. Lighting: bright, optimistic. Still polished — never childish clipart.",
+    "Tone: energetic workshop — rounded cards and friendly icons for training; structured grids for specs.",
   minimal:
-    "Medium: typography-led, minimal shapes. Mood: Swiss / Dieter Rams. 70% whitespace, one accent hex only.",
+    "Tone: typography-led, maximum whitespace — but still pick layout by content (grid vs steps vs split).",
 };
 
-/** 슬라이드 타입별 레이아웃 패턴 (Alai: layout-per-slide) */
-export function getSlideLayoutPattern(type: SlideType, slideNumber: number): string {
+/** 슬라이드 타입 + 콘텐츠 힌트로 레이아웃 후보 반환 */
+export function getSlideLayoutPattern(
+  type: SlideType,
+  slideNumber: number,
+  hints?: { bulletCount?: number; title?: string },
+): string {
+  const bulletCount = hints?.bulletCount ?? 0;
+
+  const isFeatureHeavy = bulletCount >= 3 && bulletCount <= 8;
+
+  if (type === "content" && isFeatureHeavy) {
+    return [
+      "LAYOUT PATTERN: Numbered card grid — equal-sized cards, icons, generous padding, clean alignment.",
+      "LAYOUT PATTERN: Two-column structured cards — readable grouping, consistent gutters.",
+    ][slideNumber % 2];
+  }
+
   const patterns: Record<SlideType, string[]> = {
     title: [
-      "LAYOUT PATTERN: Cover — full-bleed hero visual (60%), headline bottom-left on gradient scrim, subtitle below, logo/badge bottom-right.",
-      "LAYOUT PATTERN: Cover — centered oversized headline on soft abstract background, minimal subtitle, accent line under title.",
+      "LAYOUT PATTERN: Cover — content-driven hero (product launch / report / training — match topic), headline + subtitle, optional badge.",
+      "LAYOUT PATTERN: Cover — bold typographic opener, minimal text, accent motif matching subject matter.",
     ],
     section: [
-      "LAYOUT PATTERN: Section divider — oversized chapter number left, bold title right, single supporting line, accent color band top or left edge.",
+      "LAYOUT PATTERN: Section divider — oversized chapter number + title, single line, accent band.",
     ],
     content: [
-      "LAYOUT PATTERN: Content — headline top-left band, two-column bullet cards below (3+3), thin icons left of each bullet, subtle abstract visual in right margin.",
-      "LAYOUT PATTERN: Content — split 55/45: structured text left in frosted panel, contextual illustration right.",
-      "LAYOUT PATTERN: Content — icon + headline row grid (2x3), each cell one bullet with small line icon.",
+      "LAYOUT PATTERN: Feature grid — 2×3 or 3×2 numbered cards; each card: icon + title + 2 body lines; render ALL bullet text.",
+      "LAYOUT PATTERN: Two-column structured text — frosted cards, thin icons, generous padding.",
+      "LAYOUT PATTERN: Icon row grid — 2×3 cells, one bullet per cell with matching flat icon.",
     ],
     image_content: [
-      "LAYOUT PATTERN: Story — 50/50 editorial split: text column with headline + card bullets left, art-directed illustration right.",
+      "LAYOUT PATTERN: Story split 50/50 — text column left, contextual illustration right.",
     ],
     chart: [
-      "LAYOUT PATTERN: Data — headline insight top, custom bar/line infographic center (muted blues/grays), footnote bottom-left, NOT Excel-default chart.",
+      "LAYOUT PATTERN: Data insight — headline conclusion top, custom infographic center, footnote bottom.",
     ],
     kpi: [
-      "LAYOUT PATTERN: KPI — three large stat cards in a row, number dominant, label below, optional sparkline, equal spacing.",
+      "LAYOUT PATTERN: KPI dashboard — 3 large stat cards in a row, number dominant.",
     ],
     comparison: [
-      "LAYOUT PATTERN: Compare — 50/50 two cards, Before header left / After header right, bullets inside each card, subtle color coding.",
+      "LAYOUT PATTERN: Compare — 50/50 two bordered cards, Before left / After right.",
     ],
     summary: [
-      "LAYOUT PATTERN: Closing — headline top, numbered takeaway cards in horizontal strip or 2x3 grid, accent motif echoes title slide.",
+      "LAYOUT PATTERN: Closing — numbered takeaway cards in strip or 2×3 grid.",
     ],
   };
 
@@ -149,10 +157,11 @@ export function getSlideLayoutPattern(type: SlideType, slideNumber: number): str
 
 export function buildThemeDesignHint(theme: ThemeId, visualStyle: VisualStyle, stylePrompt?: string) {
   return [
-    "VISUAL SYSTEM LOCK (apply to every slide):",
-    THEME_DESIGN_HINTS[theme] ?? THEME_DESIGN_HINTS["corporate-navy"],
+    "THEME HINT (content may override — pick layout/palette per slide):",
+    THEME_DESIGN_HINTS[theme] ?? THEME_DESIGN_HINTS["clean-white"],
     VISUAL_STYLE_DESIGN_HINTS[visualStyle],
     stylePrompt?.trim() ? `User custom direction: ${stylePrompt.trim()}` : "",
+    "Remember: theme is a hint. Every slide must meet the cleanliness floor — organized, readable, properly spaced.",
   ]
     .filter(Boolean)
     .join("\n");

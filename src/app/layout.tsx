@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SlideForge — AI Deck Studio",
-  description: "ChatGPT 이미지 기반 AI 프레젠테이션 생성기 — 주제 입력부터 장별 이미지 생성·보내기까지",
+  title: "SlideForge — Local AI Deck Studio",
+  description:
+    "Codex 또는 Claude Code 구독 로그인으로 편집 가능한 프레젠테이션을 만드는 로컬 AI 도구",
 };
 
 export default function RootLayout({

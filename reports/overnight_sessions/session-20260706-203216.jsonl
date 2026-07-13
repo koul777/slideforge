@@ -1,2 +1,0 @@
-{"duration_hours": 7.0, "event": "start", "session_file": "C:\\workspace\\ppt\\reports\\overnight_sessions\\session-20260706-203216.jsonl", "started_at": "2026-07-06T20:32:16+00:00", "summary": "", "target_end_at": "2026-07-07T03:32:16+00:00", "workspace": "C:\\workspace\\ppt"}
-{"artifacts": ["src/app/api/export-pdf/route.ts", "src/components/project/ProjectFileControls.tsx"], "created_at": "2026-07-06T20:32:46+00:00", "event": "checkpoint", "summary": "PDF export + project save/load resumed after pause"}

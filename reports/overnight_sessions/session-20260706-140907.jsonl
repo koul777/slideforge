@@ -1,2 +1,0 @@
-{"duration_hours": 7.0, "event": "start", "session_file": "C:\\workspace\\ppt\\reports\\overnight_sessions\\session-20260706-140907.jsonl", "started_at": "2026-07-06T14:09:07+00:00", "summary": "", "target_end_at": "2026-07-06T21:09:07+00:00", "workspace": "C:\\workspace\\ppt"}
-{"artifacts": ["docs/research-gamma-ai.md", "docs/product-ethics.md"], "created_at": "2026-07-06T14:17:05+00:00", "event": "checkpoint", "summary": "Gamma benchmark + ethics docs; layout hints, deck presets, slide revision UI"}

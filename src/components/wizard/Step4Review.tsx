@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { fetchAIAuthStatus, getAIProviderBlockReason } from "@/lib/ai-auth-client";
+import { extractTextFromSlideImage } from "@/lib/detach-slide-text-client";
 import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
 import { persistSlideImages } from "@/lib/slide-image-store";
 import { regenerateSlideImageOnly } from "@/lib/regenerate-slide-image-client";
@@ -34,6 +36,7 @@ export function Step4Review({
   statusMessage,
 }: Step4ReviewProps) {
   const {
+    aiProvider,
     content,
     deckFormat,
     deckRenderMode,
@@ -60,6 +63,7 @@ export function Step4Review({
     duplicateSlide,
     replaceSlide,
   } = useSlideStore((state) => ({
+    aiProvider: state.aiProvider,
     title: state.title,
     purpose: state.purpose,
     tone: state.tone,
@@ -95,11 +99,17 @@ export function Step4Review({
   const [isBatchRegenerating, setIsBatchRegenerating] = useState(false);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [imageInstruction, setImageInstruction] = useState("");
+  const [isDetachingText, setIsDetachingText] = useState(false);
+  const [textEditMessage, setTextEditMessage] = useState<string | null>(null);
 
   const selectedSlide = slides[selectedSlideIndex];
-  const pendingImageCount = slides.filter((slide) => !slide.imageData).length;
+  const pendingImageCount = slides.filter(
+    (slide) => deckRenderMode === "image-deck" && !slide.imageData,
+  ).length;
+  const completedImageCount = slides.filter((slide) => slide.imageData).length;
+  const textOverlayCount = slides.filter((slide) => slide.textOverlayMode).length;
 
-  const isBusy = isRegeneratingImage || isFactChecking || isBatchRegenerating;
+  const isBusy = isRegeneratingImage || isFactChecking || isBatchRegenerating || isDetachingText;
 
   useEffect(() => {
     setFactCheckResult(null);
@@ -191,6 +201,58 @@ export function Step4Review({
     }
   };
 
+  const handleEnableTextOverlay = (fromImageOcr = false) => {
+    if (!selectedSlide?.imageData) {
+      return;
+    }
+
+    updateSlide(selectedSlide.id, { textOverlayMode: true });
+    setTextEditMessage(
+      fromImageOcr
+        ? "이미지에서 읽은 텍스트로 편집 모드를 켰습니다. 수정 후 이미지 재생성으로 반영하세요."
+        : "텍스트 편집 모드입니다. 슬라이드에서 직접 수정하거나 아래 노트·프롬프트를 조정한 뒤 이미지를 다시 만드세요.",
+    );
+  };
+
+  const handleSyncTextFromImage = async () => {
+    if (!selectedSlide?.imageData) {
+      return;
+    }
+
+    try {
+      setTextEditMessage(null);
+      setIsDetachingText(true);
+      const extracted = await extractTextFromSlideImage(selectedSlide.imageData);
+      updateSlide(selectedSlide.id, {
+        title: extracted.title || selectedSlide.title,
+        subtitle: extracted.subtitle || selectedSlide.subtitle,
+        bullets: extracted.bullets.length > 0 ? extracted.bullets : selectedSlide.bullets,
+        textOverlayMode: true,
+      });
+      setTextEditMessage("이미지의 글자를 읽어 편집 필드에 넣었습니다. 확인 후 수정하세요.");
+    } catch (error) {
+      setTextEditMessage(error instanceof Error ? error.message : "텍스트 추출 실패");
+    } finally {
+      setIsDetachingText(false);
+    }
+  };
+
+  const handleDisableTextOverlay = () => {
+    if (!selectedSlide) {
+      return;
+    }
+
+    updateSlide(selectedSlide.id, { textOverlayMode: false });
+    setTextEditMessage(null);
+  };
+
+  const handleEnableTextOverlayAll = () => {
+    slides
+      .filter((slide) => slide.imageData)
+      .forEach((slide) => updateSlide(slide.id, { textOverlayMode: true }));
+    setTextEditMessage("모든 완성 슬라이드를 텍스트 편집 모드로 전환했습니다. PPT보내기 시 편집 가능한 글자로 저장됩니다.");
+  };
+
   const handleFactCheck = async () => {
     if (!selectedSlide) {
       return;
@@ -199,12 +261,20 @@ export function Step4Review({
     try {
       setFactCheckError(null);
       setFactCheckResult(null);
+      const authStatus = await fetchAIAuthStatus();
+      const authBlockReason = getAIProviderBlockReason(authStatus, aiProvider);
+
+      if (authBlockReason) {
+        throw new Error(authBlockReason);
+      }
+
       setIsFactChecking(true);
 
       const response = await fetch("/api/fact-check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          aiProvider,
           slide: selectedSlide,
           sourceContent: content,
           deckTitle: title || "프레젠테이션",
@@ -321,7 +391,43 @@ export function Step4Review({
           </div>
         ) : null}
 
-        {!isGenerating && slides.length > 0 && pendingImageCount > 0 ? (
+        {deckRenderMode === "image-deck" &&
+        !isGenerating &&
+        completedImageCount > 0 &&
+        pendingImageCount === 0 ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-sky-200 bg-sky-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-ink-950">텍스트 편집 (PowerPoint 그림 편집과 유사)</p>
+              <p className="mt-0.5 text-sm leading-6 text-ink-950/60">
+                이미지 위에 편집 가능한 글자 레이어를 올립니다. 수정 후 「이미지 재생성」으로 반영하거나, PPT로내면
+                텍스트를 PowerPoint에서 직접 고칠 수 있습니다.
+                {textOverlayCount > 0 ? ` (${textOverlayCount}장 편집 모드)` : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={isBusy || !selectedSlide?.imageData}
+                onClick={() => handleEnableTextOverlay(false)}
+                size="sm"
+                variant="secondary"
+              >
+                이 슬라이드 텍스트 편집
+              </Button>
+              <Button disabled={isBusy} onClick={handleEnableTextOverlayAll} size="sm" variant="secondary">
+                전체 편집 모드
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {textEditMessage ? (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">{textEditMessage}</div>
+        ) : null}
+
+        {deckRenderMode === "image-deck" &&
+        !isGenerating &&
+        slides.length > 0 &&
+        pendingImageCount > 0 ? (
           <div className="flex flex-col gap-3 rounded-xl border border-ember-line bg-ember-tint px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-semibold text-ink-950">프롬프트 검토 단계</p>
@@ -366,8 +472,8 @@ export function Step4Review({
           <div className="grid gap-5 2xl:grid-cols-[340px_minmax(0,1fr)]">
             <SlideList
               font={font}
-              imageDeckMode
-              imagePending={isGenerating}
+              imageDeckMode={deckRenderMode === "image-deck"}
+              imagePending={deckRenderMode === "image-deck" && isGenerating}
               onDeleteSlide={deleteSlide}
               onReorderSlides={reorderSlides}
               onSelectSlide={setSelectedSlideIndex}
@@ -378,21 +484,59 @@ export function Step4Review({
             <div className="space-y-5">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base">이미지 재생성</CardTitle>
+                  <CardTitle className="text-base">
+                    {deckRenderMode === "image-deck" ? "이미지 재생성" : "슬라이드 편집 도구"}
+                  </CardTitle>
                   <CardDescription>
-                    프롬프트를 수정하거나 비주얼 지시를 추가한 뒤 이미지를 다시 만드세요.
+                    {deckRenderMode === "image-deck"
+                      ? "프롬프트를 수정하거나 비주얼 지시를 추가한 뒤 이미지를 다시 만드세요."
+                      : "내용을 직접 편집하고, 슬라이드를 추가·복제하거나 근거를 확인하세요."}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      disabled={isGenerating || isBusy}
-                      onClick={handleRegenerateImageOnly}
-                      size="sm"
-                      variant="ember"
-                    >
-                      {isRegeneratingImage ? "이미지 생성 중..." : "이 슬라이드 이미지 재생성"}
-                    </Button>
+                    {deckRenderMode === "image-deck" ? (
+                      <Button
+                        disabled={isGenerating || isBusy}
+                        onClick={handleRegenerateImageOnly}
+                        size="sm"
+                        variant="ember"
+                      >
+                        {isRegeneratingImage ? "이미지 생성 중..." : "이 슬라이드 이미지 재생성"}
+                      </Button>
+                    ) : null}
+                    {deckRenderMode === "image-deck" &&
+                    selectedSlide.imageData &&
+                    !selectedSlide.textOverlayMode ? (
+                      <Button
+                        disabled={isGenerating || isBusy}
+                        onClick={() => handleEnableTextOverlay(false)}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        텍스트 편집 모드
+                      </Button>
+                    ) : null}
+                    {deckRenderMode === "image-deck" && selectedSlide.textOverlayMode ? (
+                      <>
+                        <Button
+                          disabled={isGenerating || isBusy}
+                          onClick={handleSyncTextFromImage}
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {isDetachingText ? "텍스트 읽는 중..." : "이미지에서 텍스트 가져오기"}
+                        </Button>
+                        <Button
+                          disabled={isGenerating || isBusy}
+                          onClick={handleDisableTextOverlay}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          이미지 합성 모드
+                        </Button>
+                      </>
+                    ) : null}
                     <Button
                       disabled={isGenerating || isBusy}
                       onClick={() => addBlankSlide(selectedSlide.id)}
@@ -409,16 +553,18 @@ export function Step4Review({
                     >
                       슬라이드 복제 (Ctrl+D)
                     </Button>
-                    <Button
-                      disabled={isGenerating || isBusy}
-                      onClick={handleBatchRegenerateImages}
-                      size="sm"
-                      variant="outline"
-                    >
+                    {deckRenderMode === "image-deck" ? (
+                      <Button
+                        disabled={isGenerating || isBusy}
+                        onClick={handleBatchRegenerateImages}
+                        size="sm"
+                        variant="outline"
+                      >
                         {isBatchRegenerating
                           ? `일괄 이미지 ${batchProgress || "..."}`
                           : "전체 이미지 일괄 재생성"}
-                    </Button>
+                      </Button>
+                    ) : null}
                     <Button
                       disabled={isGenerating || isBusy}
                       onClick={handleFactCheck}
@@ -466,36 +612,45 @@ export function Step4Review({
                       ) : null}
                     </div>
                   ) : null}
-                  <div className="space-y-2 rounded-xl border border-ember-line bg-ember-tint p-3">
-                    <Label htmlFor="image-instruction">비주얼 수정 지시 (선택)</Label>
-                    <Textarea
-                      className="min-h-[72px] bg-white text-sm"
-                      id="image-instruction"
-                      onChange={(event) => setImageInstruction(event.target.value)}
-                      placeholder="예: 더 밝은 톤, 사람 실루엣 추가, 차트를 도넛형으로, 텍스트를 더 크게"
-                      rows={2}
-                      value={imageInstruction}
-                    />
-                    <p className="text-xs text-ink-950/55">
-                      아래 프롬프트에 지시를 덧붙여 이 슬라이드 이미지를 다시 만듭니다.
-                    </p>
-                  </div>
+                  {deckRenderMode === "image-deck" ? (
+                    <div className="space-y-2 rounded-xl border border-ember-line bg-ember-tint p-3">
+                      <Label htmlFor="image-instruction">비주얼 수정 지시 (선택)</Label>
+                      <Textarea
+                        className="min-h-[72px] bg-white text-sm"
+                        id="image-instruction"
+                        onChange={(event) => setImageInstruction(event.target.value)}
+                        placeholder="예: 더 밝은 톤, 사람 실루엣 추가, 차트를 도넛형으로, 텍스트를 더 크게"
+                        rows={2}
+                        value={imageInstruction}
+                      />
+                      <p className="text-xs text-ink-950/55">
+                        아래 프롬프트에 지시를 덧붙여 이 슬라이드 이미지를 다시 만듭니다.
+                      </p>
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
-              {selectedSlide.imageData ? (
-                <SlidePreview
-                  font={font}
-                  imageDeckMode
-                  imagePending={isGenerating || isRegeneratingImage || isBatchRegenerating}
-                  onDeleteSlide={deleteSlide}
+              <SlidePreview
+                editable={deckRenderMode === "editable" || Boolean(selectedSlide.textOverlayMode)}
+                font={font}
+                imageDeckMode={
+                  deckRenderMode === "image-deck" && !selectedSlide.textOverlayMode
+                }
+                imagePending={
+                  deckRenderMode === "image-deck" &&
+                  (isGenerating || isRegeneratingImage || isBatchRegenerating)
+                }
+                onDeleteSlide={deleteSlide}
+                onUpdateSlide={updateSlide}
+                slide={selectedSlide}
+                theme={theme}
+              />
+              {deckRenderMode === "image-deck" ? (
+                <SlidePromptPanel
+                  onUpdatePrompt={(prompt) => updateSlide(selectedSlide.id, { imagePrompt: prompt })}
                   slide={selectedSlide}
-                  theme={theme}
                 />
               ) : null}
-              <SlidePromptPanel
-                onUpdatePrompt={(prompt) => updateSlide(selectedSlide.id, { imagePrompt: prompt })}
-                slide={selectedSlide}
-              />
               <SpeakerNotes
                 editable
                 onUpdateNotes={(slideId, notes) => updateSlide(slideId, { notes })}
@@ -508,7 +663,7 @@ export function Step4Review({
             <div className="rounded-xl border border-ember-line bg-ember-tint px-5 py-4">
               <p className="text-sm font-semibold text-ink-950">아웃라인 검토</p>
               <p className="mt-1 text-sm leading-6 text-ink-950/60">
-                승인하면 이 구조대로 슬라이드와 이미지를 생성합니다. 수정이 필요하면 Step 2에서 스타일 지시를 바꾼 뒤 아웃라인을 다시 생성하세요.
+                승인하면 이 구조대로 슬라이드를 생성합니다. 수정이 필요하면 Step 2에서 스타일 지시를 바꾼 뒤 아웃라인을 다시 생성하세요.
               </p>
             </div>
             <ol className="space-y-2.5">
@@ -565,4 +720,3 @@ export function Step4Review({
     </div>
   );
 }
-

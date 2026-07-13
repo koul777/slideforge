@@ -79,7 +79,6 @@ export async function regenerateSlideImageOnly(
 
   return {
     ...options.slide,
-    ...imageData.slides[0],
     imagePrompt,
     imageData: imageData.slides[0].imageData,
   };

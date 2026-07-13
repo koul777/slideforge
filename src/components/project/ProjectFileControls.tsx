@@ -21,6 +21,7 @@ export function ProjectFileControls({ title }: ProjectFileControlsProps) {
     const project = buildProjectFile(
       {
         currentStep: store.currentStep,
+        aiProvider: store.aiProvider,
         inputMode: store.inputMode,
         title: store.title,
         purpose: store.purpose,

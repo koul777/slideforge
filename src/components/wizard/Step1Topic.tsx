@@ -4,12 +4,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
+import { AIProviderLogin } from "@/components/wizard/AIProviderLogin";
 import { cn } from "@/lib/utils";
 import { OptionCard, SectionLabel } from "@/components/wizard/OptionCard";
 import { useSlideStore } from "@/store/useSlideStore";
 import {
   deckFormatDescriptions,
   deckFormatLabels,
+  deckRenderModeLabels,
   generationModeDescriptions,
   generationModeLabels,
   inputModeDescriptions,
@@ -37,8 +39,10 @@ export function Step1Topic() {
     title,
     tone,
     deckFormat,
+    deckRenderMode,
     generationMode,
     setDeckFormat,
+    setDeckRenderMode,
     setGenerationMode,
   } = useSlideStore((state) => ({
     inputMode: state.inputMode,
@@ -48,6 +52,7 @@ export function Step1Topic() {
     tone: state.tone,
     slideCount: state.slideCount,
     deckFormat: state.deckFormat,
+    deckRenderMode: state.deckRenderMode,
     generationMode: state.generationMode,
     setInputMode: state.setInputMode,
     setContent: state.setContent,
@@ -56,6 +61,7 @@ export function Step1Topic() {
     setTone: state.setTone,
     setSlideCount: state.setSlideCount,
     setDeckFormat: state.setDeckFormat,
+    setDeckRenderMode: state.setDeckRenderMode,
     setGenerationMode: state.setGenerationMode,
   }));
 
@@ -64,6 +70,10 @@ export function Step1Topic() {
 
   return (
     <div className="mx-auto grid max-w-5xl gap-8 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:gap-10">
+      <div className="xl:col-span-2">
+        <AIProviderLogin />
+      </div>
+
       {/* ── 좌: 주제 ── */}
       <div className="space-y-7">
         <div className="space-y-3">
@@ -123,7 +133,7 @@ export function Step1Topic() {
                 </span>
               </div>
               <p className="mt-1 text-[13px] leading-5 text-ink-950/55">
-                보고서, 강의록, 기사, 메모를 그대로 붙여 넣으세요. GPT가 {slideCount}장 슬라이드로
+                보고서, 강의록, 기사, 메모를 그대로 붙여 넣으세요. 선택한 구독형 AI가 {slideCount}장 슬라이드로
                 재구성합니다.
               </p>
               <Textarea
@@ -142,6 +152,17 @@ export function Step1Topic() {
 
       {/* ── 우: 옵션 ── */}
       <div className="space-y-7">
+        <div className="space-y-3">
+          <SectionLabel>Output</SectionLabel>
+          <OptionCard
+            active={deckRenderMode === "editable"}
+            compact
+            description="텍스트·도형·차트를 바로 편집합니다. 외부 이미지 API를 호출하지 않아 별도 API 비용이 없습니다."
+            onSelect={() => setDeckRenderMode("editable")}
+            title={`${deckRenderModeLabels.editable} (API 비용 없음)`}
+          />
+        </div>
+
         <div className="space-y-3">
           <SectionLabel>Tone</SectionLabel>
           <div className="grid grid-cols-2 gap-2">

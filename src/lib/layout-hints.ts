@@ -1,6 +1,6 @@
 import type { SlideType } from "@/types";
 
-/** SlideForge 오리지널 레이아웃 힌트 — Gamma Smart Layouts 개념만 참고, 이름·구조 자체 설계 */
+/** SlideForge 레이아웃 선택에 사용하는 힌트 */
 export interface LayoutHint {
   type: SlideType;
   label: string;

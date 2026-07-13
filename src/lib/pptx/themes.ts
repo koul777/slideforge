@@ -9,6 +9,7 @@ export interface PptThemeDefinition {
   backgroundAlt: string;
   text: string;
   accent: string;
+  accentAlt: string;
   muted: string;
   panel: string;
   border: string;
@@ -29,6 +30,7 @@ export const pptThemeMap: Record<ThemeId, PptThemeDefinition> = Object.fromEntri
       backgroundAlt: tokens.backgroundAlt,
       text: tokens.text,
       accent: tokens.accent,
+      accentAlt: tokens.accentAlt,
       muted: tokens.muted,
       panel: tokens.panel,
       border: tokens.border,

@@ -6,6 +6,7 @@ import { persist } from "zustand/middleware";
 import type { SlideForgeProjectFile } from "@/lib/project-file";
 import { normalizeWizardStep, WIZARD_MAX_STEP } from "@/lib/wizard-steps";
 import type {
+  AIProvider,
   DeckFormat,
   FontOption,
   GeneratedSlide,
@@ -21,6 +22,7 @@ import type {
 } from "@/types";
 
 interface SlideStore extends SlideWizardData {
+  setAIProvider: (aiProvider: AIProvider) => void;
   setCurrentStep: (step: SlideStep) => void;
   nextStep: () => void;
   previousStep: () => void;
@@ -67,6 +69,7 @@ interface SlideStore extends SlideWizardData {
 
 const initialState: SlideWizardData = {
   currentStep: 1,
+  aiProvider: "codex",
   inputMode: "ai-generate",
   title: "",
   purpose: "",
@@ -80,7 +83,7 @@ const initialState: SlideWizardData = {
   deckFormat: "presenter",
   visualStyle: "professional",
   generationMode: "quick",
-  deckRenderMode: "image-deck",
+  deckRenderMode: "editable",
   stylePrompt: "",
   outline: [],
   outlineApproved: false,
@@ -115,6 +118,7 @@ export const useSlideStore = create<SlideStore>()(
   persist(
     (set) => ({
       ...initialState,
+      setAIProvider: (aiProvider) => set({ aiProvider }),
       setCurrentStep: (step) => set({ currentStep: step }),
       nextStep: () =>
         set((state) => ({
@@ -146,7 +150,7 @@ export const useSlideStore = create<SlideStore>()(
       setVisualStyle: (visualStyle) => set({ visualStyle }),
       setGenerationMode: (generationMode) =>
         set({ generationMode, outlineApproved: false, outline: [] }),
-      setDeckRenderMode: () => set({ deckRenderMode: "image-deck" }),
+      setDeckRenderMode: () => set({ deckRenderMode: "editable" }),
       setStylePrompt: (stylePrompt) => set({ stylePrompt }),
       setOutline: (outline) => set({ outline, outlineApproved: false }),
       setOutlineApproved: (outlineApproved) => set({ outlineApproved }),
@@ -324,7 +328,7 @@ export const useSlideStore = create<SlideStore>()(
           deckFormat: data.deckFormat,
           visualStyle: data.visualStyle,
           generationMode: data.generationMode,
-          deckRenderMode: data.deckRenderMode,
+          deckRenderMode: "editable",
           stylePrompt: data.stylePrompt,
           outline: data.outline,
           outlineApproved: data.outlineApproved,
@@ -337,6 +341,7 @@ export const useSlideStore = create<SlideStore>()(
       name: "slideforge-wizard-v3",
       partialize: (state) => ({
         currentStep: normalizeWizardStep(state.currentStep),
+        aiProvider: state.aiProvider,
         inputMode: state.inputMode,
         title: state.title,
         purpose: state.purpose,
@@ -350,7 +355,7 @@ export const useSlideStore = create<SlideStore>()(
         deckFormat: state.deckFormat,
         visualStyle: state.visualStyle,
         generationMode: state.generationMode,
-        deckRenderMode: "image-deck" as const,
+        deckRenderMode: "editable" as const,
         stylePrompt: state.stylePrompt,
         outline: state.outline,
         outlineApproved: state.outlineApproved,
@@ -365,7 +370,8 @@ export const useSlideStore = create<SlideStore>()(
           return;
         }
 
-        state.deckRenderMode = "image-deck";
+        state.aiProvider = state.aiProvider === "claude-code" ? "claude-code" : "codex";
+        state.deckRenderMode = "editable";
         state.currentStep = normalizeWizardStep(state.currentStep);
       },
     },

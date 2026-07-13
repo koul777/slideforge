@@ -10,7 +10,12 @@ import { Step2Content } from "@/components/wizard/Step2Content";
 import { StepProgress, StepRail } from "@/components/wizard/StepIndicator";
 import { Button } from "@/components/ui/button";
 import { useSlideStore } from "@/store/useSlideStore";
-import { getApiErrorMessage } from "@/lib/openai-api-error";
+import {
+  aiProviderLabels,
+  fetchAIAuthStatus,
+  getAIProviderBlockReason,
+} from "@/lib/ai-auth-client";
+import { getApiErrorMessage } from "@/lib/api-error";
 import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
 import { isWizardReviewStep, normalizeWizardStep, wizardStepLabels, WIZARD_MAX_STEP } from "@/lib/wizard-steps";
 import { persistSlideImages } from "@/lib/slide-image-store";
@@ -18,6 +23,7 @@ import type {
   GenerateOutlineResponse,
   GenerateSlidesRequest,
   GenerateSlidesResponse,
+  DeckRenderMode,
   InputMode,
 } from "@/types";
 import {
@@ -27,15 +33,17 @@ import {
   inputModeLabels,
 } from "@/types";
 
-function getStepCopy(inputMode: InputMode) {
+function getStepCopy(inputMode: InputMode, deckRenderMode: DeckRenderMode) {
+  const isImageDeck = deckRenderMode === "image-deck";
+
   return {
     1: {
       eyebrow: "01 — Setup",
       title: inputMode === "direct-text" ? "주제와 원문을 정하세요" : "무엇을 발표하나요?",
       description:
         inputMode === "direct-text"
-          ? "직접 입력 모드 — 아래에 발표 원문을 붙여 넣으면 GPT가 슬라이드로 재구성합니다."
-          : "주제·톤·장수만 정하면 됩니다. 디자인은 ChatGPT 이미지 프롬프트로 처리합니다.",
+          ? "직접 입력 모드 — 원문을 붙여 넣으면 선택한 구독형 AI가 슬라이드로 재구성합니다."
+          : "주제·톤·장수만 정하면 됩니다. 기본 출력은 이미지 API 비용이 없는 편집형 슬라이드입니다.",
     },
     2: {
       eyebrow: "02 — Content",
@@ -43,18 +51,21 @@ function getStepCopy(inputMode: InputMode) {
       description:
         inputMode === "direct-text"
           ? "Step 1에서 넣은 원문을 다듬거나, 이미지 톤·레이아웃 지시를 추가할 수 있습니다."
-          : "발표 키워드와 원하는 비주얼·톤을 프롬프트로 적으면 GPT가 장별 이미지 프롬프트를 만듭니다.",
+          : "발표 키워드와 원하는 비주얼·톤을 적으면 선택한 구독형 AI가 장별 내용을 구성합니다.",
     },
     3: {
       eyebrow: "03 — Studio",
-      title: "프롬프트를 다듬고 이미지를 만드세요",
-      description: "장별 이미지 프롬프트를 검토·수정한 뒤 ChatGPT 이미지를 생성하고 내보냅니다.",
+      title: isImageDeck ? "프롬프트를 다듬고 이미지를 만드세요" : "슬라이드를 편집하고 내보내세요",
+      description: isImageDeck
+        ? "장별 이미지 프롬프트를 검토한 뒤 이미지를 생성합니다. 이 기능은 이미지 API 비용이 들 수 있습니다."
+        : "텍스트·차트·KPI를 앱에서 편집하고 PowerPoint 또는 PDF로 내보냅니다.",
     },
   } as const;
 }
 
 export default function HomePage() {
   const {
+    aiProvider,
     content,
     currentStep,
     deckFormat,
@@ -82,6 +93,7 @@ export default function HomePage() {
     tone,
     visualStyle,
   } = useSlideStore((state) => ({
+    aiProvider: state.aiProvider,
     currentStep: state.currentStep,
     inputMode: state.inputMode,
     title: state.title,
@@ -117,7 +129,7 @@ export default function HomePage() {
   const wizardLabels = wizardStepLabels;
   const maxStep = WIZARD_MAX_STEP;
   const isReviewStep = isWizardReviewStep(currentStep);
-  const stepCopy = getStepCopy(inputMode);
+  const stepCopy = getStepCopy(inputMode, deckRenderMode);
   const currentCopy = stepCopy[currentStep as keyof typeof stepCopy];
 
   useEffect(() => {
@@ -127,10 +139,28 @@ export default function HomePage() {
       setCurrentStep(normalized);
     }
 
-    if (deckRenderMode !== "image-deck") {
-      useSlideStore.setState({ deckRenderMode: "image-deck" });
+  }, [currentStep, setCurrentStep]);
+
+  const ensureProviderAuthenticated = async () => {
+    try {
+      const authStatus = await fetchAIAuthStatus();
+      const reason = getAIProviderBlockReason(authStatus, aiProvider);
+
+      if (!reason) {
+        return true;
+      }
+
+      setGenerationError(reason);
+      setGenerationStatus(null);
+      setCurrentStep(1);
+      return false;
+    } catch {
+      setGenerationError("로컬 AI 로그인 상태를 확인하지 못했습니다. 1단계에서 다시 확인해 주세요.");
+      setGenerationStatus(null);
+      setCurrentStep(1);
+      return false;
     }
-  }, [currentStep, deckRenderMode, setCurrentStep]);
+  };
 
   const canProceed =
     currentStep === 1
@@ -144,6 +174,10 @@ export default function HomePage() {
         : true;
 
   const handleGenerateOutline = async () => {
+    if (!(await ensureProviderAuthenticated())) {
+      return;
+    }
+
     try {
       setGenerationError(null);
       setGenerationStatus(null);
@@ -155,6 +189,7 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          aiProvider,
           inputMode,
           title,
           purpose,
@@ -193,6 +228,7 @@ export default function HomePage() {
       approvedOutlineOverride ?? (outlineApproved ? outline : undefined);
 
     const payload: GenerateSlidesRequest = {
+      aiProvider,
       inputMode,
       title,
       purpose,
@@ -208,6 +244,10 @@ export default function HomePage() {
       stylePrompt,
       approvedOutline: approvedOutline && approvedOutline.length > 0 ? approvedOutline : undefined,
     };
+
+    if (!(await ensureProviderAuthenticated())) {
+      return;
+    }
 
     try {
       setGenerationError(null);
@@ -238,8 +278,7 @@ export default function HomePage() {
       setDesignSystem(data.designSystem);
       setOutlineApproved(false);
 
-      const needsImages =
-        deckRenderMode === "image-deck" || data.slides.some((slide) => slide.imagePrompt?.trim());
+      const needsImages = deckRenderMode === "image-deck";
 
       setGenerationStatus(
         needsImages
@@ -260,10 +299,13 @@ export default function HomePage() {
 
   // 2단계: 구성안 검토가 끝난 슬라이드의 이미지를 병렬로 생성
   const handleGenerateImages = async () => {
+    if (deckRenderMode !== "image-deck") {
+      return;
+    }
+
     const currentSlides = useSlideStore.getState().slides;
     const targets = currentSlides.filter(
-      (slide) =>
-        !slide.imageData && (deckRenderMode === "image-deck" || slide.imagePrompt?.trim()),
+      (slide) => !slide.imageData,
     );
 
     if (targets.length === 0) {
@@ -344,7 +386,7 @@ export default function HomePage() {
       <Step4Review
         errorMessage={generationError}
         onApproveOutline={handleApproveOutline}
-        onGenerateImages={handleGenerateImages}
+        onGenerateImages={deckRenderMode === "image-deck" ? handleGenerateImages : undefined}
         onRetryGenerate={handleGenerate}
         statusMessage={generationStatus}
       />
@@ -352,6 +394,7 @@ export default function HomePage() {
   }
 
   const deckSummary = [
+    { label: "AI", value: aiProviderLabels[aiProvider] },
     { label: "입력", value: inputModeLabels[inputMode] },
     { label: "포맷", value: deckFormatLabels[deckFormat] },
     { label: "생성", value: generationModeLabels[generationMode] },
@@ -360,8 +403,7 @@ export default function HomePage() {
 
   // 구성안은 있지만 이미지가 아직 없는 슬라이드 수 (2단계 대상)
   const pendingImageCount = slides.filter(
-    (slide) =>
-      !slide.imageData && (deckRenderMode === "image-deck" || slide.imagePrompt?.trim()),
+    (slide) => deckRenderMode === "image-deck" && !slide.imageData,
   ).length;
 
   const primaryAction =
@@ -393,8 +435,12 @@ export default function HomePage() {
           : generationMode === "guide" && slides.length === 0
             ? "아웃라인 생성"
             : slides.length > 0
-              ? "프롬프트 다시 생성"
-              : "슬라이드 프롬프트 생성"}
+              ? deckRenderMode === "image-deck"
+                ? "프롬프트 다시 생성"
+                : "슬라이드 다시 생성"
+              : deckRenderMode === "image-deck"
+                ? "슬라이드 프롬프트 생성"
+                : "슬라이드 생성"}
       </Button>
     );
 
@@ -496,7 +542,9 @@ export default function HomePage() {
               {generationStatus && !isGenerating ? (
                 <p className="truncate text-xs text-ink-950/45">{generationStatus}</p>
               ) : (
-                <p className="text-xs text-ink-950/30">SlideForge · image-deck v3</p>
+                <p className="text-xs text-ink-950/30">
+                  SlideForge · {aiProviderLabels[aiProvider]} 구독 연결
+                </p>
               )}
             </div>
             <div className="flex flex-none items-center gap-2.5">
@@ -513,5 +561,3 @@ export default function HomePage() {
     </main>
   );
 }
-
-

@@ -1,3 +1,0 @@
-{"duration_hours": 7.0, "event": "start", "session_file": "C:\\workspace\\ppt\\reports\\overnight_sessions\\session-20260706-134444.jsonl", "started_at": "2026-07-06T13:44:44+00:00", "summary": "", "target_end_at": "2026-07-06T20:44:44+00:00", "workspace": "C:\\workspace\\ppt"}
-{"artifacts": ["reports/overnight_sessions/checkpoint-2.md"], "created_at": "2026-07-06T13:46:18+00:00", "event": "checkpoint", "summary": "regenerate-slide API, client, Step4 UI; typecheck pass"}
-{"artifacts": ["README.md"], "created_at": "2026-07-06T13:48:13+00:00", "event": "checkpoint", "summary": "README + verification.md added; all subagent batch complete"}

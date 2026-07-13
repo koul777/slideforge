@@ -1,15 +1,41 @@
 import { NextResponse } from "next/server";
 
-import { getTextModel } from "@/lib/openai-models";
+import {
+  hasOversizedRequestBody,
+  isBoundedString,
+  isOneOf,
+  isRecord,
+  isSafeSlideInput,
+  MAX_SOURCE_CHARS,
+  slideForPrompt,
+} from "@/lib/ai-request-validation";
+import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import type { GeneratedSlide } from "@/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface FactCheckRequest {
+  aiProvider?: unknown;
   slide: GeneratedSlide;
   sourceContent?: string;
   deckTitle?: string;
+}
+
+function isValidRequestBody(body: unknown): body is FactCheckRequest {
+  if (!isRecord(body)) {
+    return false;
+  }
+
+  return (
+    (body.aiProvider === undefined ||
+      isOneOf(body.aiProvider, ["codex", "claude-code"] as const)) &&
+    isSafeSlideInput(body.slide) &&
+    (body.sourceContent === undefined ||
+      isBoundedString(body.sourceContent, MAX_SOURCE_CHARS)) &&
+    (body.deckTitle === undefined || isBoundedString(body.deckTitle, 500))
+  );
 }
 
 const RESPONSE_SCHEMA = {
@@ -36,50 +62,27 @@ const RESPONSE_SCHEMA = {
   },
 } as const;
 
-function extractJsonPayload(text: string) {
-  const trimmed = text.trim();
-  const withoutFence = trimmed
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/, "")
-    .trim();
-
-  try {
-    return JSON.parse(withoutFence) as {
-      warnings?: string[];
-      suggestions?: string[];
-      confidence?: string;
-    };
-  } catch {
-    const start = withoutFence.indexOf("{");
-    const end = withoutFence.lastIndexOf("}");
-
-    if (start >= 0 && end > start) {
-      return JSON.parse(withoutFence.slice(start, end + 1)) as {
-        warnings?: string[];
-        suggestions?: string[];
-        confidence?: string;
-      };
-    }
-
-    throw new Error("OpenAI 응답에서 JSON을 추출하지 못했습니다.");
-  }
-}
-
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const localOnlyRejection = validateLocalAuthRequest(request);
 
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "OPENAI_API_KEY가 설정되지 않았습니다." },
-      { status: 500 },
-    );
+  if (localOnlyRejection) {
+    return NextResponse.json({ error: localOnlyRejection }, { status: 403 });
+  }
+
+  if (hasOversizedRequestBody(request)) {
+    return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
   }
 
   let body: FactCheckRequest;
 
   try {
-    body = (await request.json()) as FactCheckRequest;
+    const json: unknown = await request.json();
+
+    if (!isValidRequestBody(json)) {
+      return NextResponse.json({ error: "잘못된 요청 형식입니다." }, { status: 400 });
+    }
+
+    body = json;
   } catch {
     return NextResponse.json({ error: "JSON 요청을 읽지 못했습니다." }, { status: 400 });
   }
@@ -88,7 +91,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "슬라이드 정보가 필요합니다." }, { status: 400 });
   }
 
-  const slide = body.slide;
+  const slide = slideForPrompt(body.slide);
   const source = body.sourceContent?.trim() || "";
   const deckTitle = body.deckTitle?.trim() || "프레젠테이션";
 
@@ -117,69 +120,34 @@ export async function POST(request: Request) {
     .join("\n");
 
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: getTextModel(),
-        instructions:
-          "너는 프레젠테이션 팩트체커다. 슬라이드의 주장·수치·기관명이 원문과 맞는지 검증하고, 과장·환각·근거 부족을 짚는다. 확실하지 않으면 suggestions에 완화 표현을 제안한다.",
-        input: userPrompt,
-        temperature: 0.2,
-        max_output_tokens: 1200,
-        text: {
-          format: {
-            type: "json_schema",
-            ...RESPONSE_SCHEMA,
-          },
-        },
-      }),
-      cache: "no-store",
+    const generated = await generateStructuredText<{
+      warnings?: string[];
+      suggestions?: string[];
+      confidence?: string;
+    }>({
+      provider: body.aiProvider,
+      instructions:
+        "너는 프레젠테이션 팩트체커다. 슬라이드의 주장·수치·기관명이 원문과 맞는지 검증하고, 과장·환각·근거 부족을 짚는다. 확실하지 않으면 suggestions에 완화 표현을 제안한다.",
+      input: userPrompt,
+      schema: RESPONSE_SCHEMA,
+      timeoutMs: 180_000,
+      maxOutputBytes: 256 * 1024,
     });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-
-      return NextResponse.json(
-        { error: "OpenAI API 호출에 실패했습니다.", detail: errorText },
-        { status: response.status },
-      );
-    }
-
-    const data = (await response.json()) as {
-      output_text?: string;
-      output?: Array<{
-        type?: string;
-        content?: Array<{ type?: string; text?: string }>;
-      }>;
-    };
-
-    const rawText =
-      data.output_text?.trim() ||
-      (data.output ?? [])
-        .flatMap((item) => item.content ?? [])
-        .filter((part) => part.type === "output_text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("\n")
-        .trim();
-
-    if (!rawText) {
-      return NextResponse.json({ error: "OpenAI 응답이 비어 있습니다." }, { status: 502 });
-    }
-
-    const parsed = extractJsonPayload(rawText);
+    const parsed = generated.data;
 
     return NextResponse.json({
       warnings: parsed.warnings ?? [],
       suggestions: parsed.suggestions ?? [],
       confidence: parsed.confidence ?? "medium",
+      model: generated.model,
+      provider: generated.provider,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "팩트체크 중 오류";
+    const publicError = publicCliAiError(error);
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: publicError.error, code: publicError.code },
+      { status: publicError.status },
+    );
   }
 }
