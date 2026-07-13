@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 import { constants as fsConstants } from "fs";
-import { access } from "fs/promises";
+import { access, readFile } from "fs/promises";
 import path from "path";
 
 export type SupportedCli = "codex" | "claude";
@@ -88,7 +88,7 @@ function candidateNames(cli: SupportedCli) {
   // PowerShell shims are preferable to cmd.exe shims because arguments retain
   // their boundaries. The launcher below still uses an encoded, constant bridge
   // for both kinds and never interpolates user text into a shell command.
-  return [`${cli}.exe`, `${cli}.com`, `${cli}.ps1`, `${cli}.cmd`, `${cli}.bat`];
+  return [`${cli}.exe`, `${cli}.com`, `${cli}.cmd`, `${cli}.bat`, `${cli}.ps1`];
 }
 
 async function isAccessibleFile(filePath: string) {
@@ -101,6 +101,51 @@ async function isAccessibleFile(filePath: string) {
   } catch {
     return false;
   }
+}
+
+/**
+ * npm installs Windows CLIs as `.cmd`/`.ps1` shims that re-forward arguments to
+ * a nested native `<pkg>/bin/<name>.exe`. That extra hop mangles arguments that
+ * contain double quotes (e.g. an inline JSON schema), so when a shim points at a
+ * real native binary we resolve it and launch that binary directly. Shims that
+ * only run `node <script>.js` (no standalone native binary) are left untouched.
+ */
+async function resolveNativeExecutable(shimPath: string): Promise<string | null> {
+  let content: string;
+
+  try {
+    content = await readFile(shimPath, "utf8");
+  } catch {
+    return null;
+  }
+
+  const shimDir = path.dirname(shimPath);
+  const matches = content.match(/[^"'\s]*\.exe/gi) ?? [];
+
+  for (const raw of matches) {
+    if (path.basename(raw).toLowerCase() === "node.exe") {
+      continue;
+    }
+
+    const cleaned = raw
+      .replace(/%dp0%[\\/]?/gi, "")
+      .replace(/\$basedir[\\/]?/gi, "")
+      .replace(/^["']|["']$/g, "");
+
+    if (!cleaned || cleaned.toLowerCase() === ".exe") {
+      continue;
+    }
+
+    const candidate = path.isAbsolute(cleaned)
+      ? cleaned
+      : path.resolve(shimDir, cleaned);
+
+    if (await isAccessibleFile(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 /** Locate only a known CLI name on PATH; the current directory is intentionally not searched. */
@@ -123,6 +168,16 @@ export async function locateCli(
       }
 
       const extension = path.extname(executablePath).toLowerCase();
+
+      if (extension === ".cmd" || extension === ".bat" || extension === ".ps1") {
+        // Prefer the native binary the shim wraps so quoted arguments survive.
+        const nativePath = await resolveNativeExecutable(executablePath);
+
+        if (nativePath) {
+          return { cli, executablePath: nativePath, kind: "native" };
+        }
+      }
+
       const kind =
         extension === ".ps1"
           ? "powershell"
@@ -187,6 +242,16 @@ function prepareLaunch(
     return {
       command: cli.executablePath,
       args: [...args],
+      shell: false,
+      env: baseEnv,
+    };
+  }
+
+  if (cli.kind === "cmd") {
+    return {
+      command: cli.executablePath,
+      args: [...args],
+      shell: true,
       env: baseEnv,
     };
   }
@@ -203,17 +268,18 @@ function prepareLaunch(
   };
 
   return {
-    command: getPowerShellPath(baseEnv),
-    args: [
-      "-NoLogo",
-      "-NoProfile",
+      command: getPowerShellPath(baseEnv),
+      args: [
+        "-NoLogo",
+        "-NoProfile",
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
       "-EncodedCommand",
       POWERSHELL_BRIDGE_B64,
-    ],
-    env,
+      ],
+      shell: false,
+      env,
   };
 }
 
@@ -272,7 +338,7 @@ export async function runCliProcess({
       cwd,
       detached: process.platform !== "win32",
       env: launch.env,
-      shell: false,
+      shell: launch.shell,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -420,7 +486,7 @@ export async function spawnDetachedCli(
       cwd: options.cwd,
       detached: true,
       env: launch.env,
-      shell: false,
+      shell: launch.shell,
       stdio: "ignore",
       windowsHide: true,
     });
@@ -428,6 +494,31 @@ export async function spawnDetachedCli(
     child.once("error", reject);
     child.once("spawn", () => {
       child.unref();
+      resolve();
+    });
+  });
+}
+
+export async function spawnVisibleCli(
+  cli: LocatedCli,
+  args: readonly string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+) {
+  const baseEnv = options.env ?? sanitizeCliEnvironment();
+  const launch = prepareLaunch(cli, args, baseEnv);
+
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(launch.command, launch.args, {
+      cwd: options.cwd,
+      detached: false,
+      env: launch.env,
+      shell: launch.shell,
+      stdio: "inherit",
+      windowsHide: false,
+    });
+
+    child.once("error", reject);
+    child.once("spawn", () => {
       resolve();
     });
   });

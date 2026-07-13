@@ -7,7 +7,7 @@ import {
   locateCli,
   runCliProcess,
   sanitizeCliEnvironment,
-  spawnDetachedCli,
+  spawnVisibleCli,
   type LocatedCli,
 } from "@/lib/cli-process";
 
@@ -78,6 +78,23 @@ const CODEX_DISABLE_TOOL_ARGS = CODEX_DISABLED_FEATURES.flatMap((feature) => [
   "--disable",
   feature,
 ]);
+
+const CODEX_ARGUMENT_ERROR_PATTERNS = [
+  /unrecognized arguments?/i,
+  /unknown (?:option|argument)s?/i,
+  /unexpected argument/i,
+  /invalid value for --disable/i,
+  /unknown value/i,
+] as const;
+
+const CODEX_AUTH_STATUS_PATTERNS = {
+  apiKey: /api[-_\s]*key|with[-_\s]*api[-_\s]*key/i,
+  chatgpt: /chatgpt|openai/i,
+  loggedIn:
+    /logged\s*in|authenticated|is\s+logged|login\s+status|active session/i,
+  notLoggedIn:
+    /not\s+logged\s+in|로그인\s*하지\s*않음|login\s+required|credential[s]?\s+not\s+found/i,
+} as const;
 
 const MAX_PROMPT_CHARS = 500_000;
 const MAX_SCHEMA_CHARS = 64_000;
@@ -157,6 +174,103 @@ function cliName(provider: CliAiProvider) {
 function stripAnsi(value: string) {
   // eslint-disable-next-line no-control-regex
   return value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+}
+
+function looksLikeCodexArgumentError(stderr: string) {
+  const text = safeCliDiagnostic(stderr);
+
+  return CODEX_ARGUMENT_ERROR_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function looksLikeConnectivityError(stderr: string) {
+  const text = safeCliDiagnostic(stderr).toLowerCase();
+
+  return /os error 10013|10013|failed to connect|connect failed|stream disconnected before completion|액세스 권한|websocket failed|fallback from websocket|wss:\/\/api\.openai\.com|https:\/\/api\.openai\.com|econn|socket|api\.anthropic\.com|anthropic|could not connect|connection refused|timed out/.test(
+    text,
+  );
+}
+
+function looksLikeUsageLimitError(stderr: string) {
+  const text = safeCliDiagnostic(stderr).toLowerCase();
+
+  return /usage limit|hit your usage|rate[-\s]?limit|quota|out of credits|purchase more credits|too many requests|\b429\b|insufficient_quota/.test(
+    text,
+  );
+}
+
+function codexModelLabel() {
+  return "codex-cli (ChatGPT subscription)";
+}
+
+function claudeModelLabel() {
+  return "claude-code-cli (claude.ai subscription)";
+}
+
+function buildCodexExecArgs({
+  schemaPath,
+  includeFeatureDisables,
+}: {
+  schemaPath: string;
+  includeFeatureDisables: boolean;
+}) {
+  return [
+    ...CODEX_SECURE_CONFIG_ARGS,
+    ...(includeFeatureDisables ? CODEX_DISABLE_TOOL_ARGS : []),
+    "exec",
+    "-",
+    "--sandbox",
+    "read-only",
+    "--ephemeral",
+    "--output-schema",
+    schemaPath,
+    "--color",
+    "never",
+    "--skip-git-repo-check",
+    "--ignore-user-config",
+    "--ignore-rules",
+  ];
+}
+
+async function runCodexExec({
+  cli,
+  prompt,
+  tempDirectory,
+  schemaPath,
+  maxOutputBytes,
+  timeoutMs,
+}: {
+  cli: LocatedCli;
+  prompt: string;
+  tempDirectory: string;
+  schemaPath: string;
+  maxOutputBytes: number;
+  timeoutMs: number;
+}) {
+  let finalResult: Awaited<ReturnType<typeof runCliProcess>> | null = null;
+
+  for (const includeFeatureDisables of [true, false]) {
+    const args = buildCodexExecArgs({
+      schemaPath,
+      includeFeatureDisables,
+    });
+    const result = await runCliProcess({
+      cli,
+      args,
+      cwd: tempDirectory,
+      env: sanitizeCliEnvironment(),
+      input: prompt,
+      maxOutputBytes,
+      timeoutMs,
+    });
+
+    finalResult = result;
+
+    if (result.exitCode === 0 || !looksLikeCodexArgumentError(result.stderr)) {
+      return result;
+    }
+  }
+
+  return finalResult!;
 }
 
 function safeCliDiagnostic(value: string) {
@@ -244,8 +358,21 @@ async function codexAuthStatus(cli: LocatedCli): Promise<CliAuthStatus> {
     timeoutMs: 15_000,
   });
   const statusText = stripAnsi(`${result.stdout}\n${result.stderr}`);
-  const mentionsApiKey = /api[\s_-]*key|with-api-key/i.test(statusText);
-  const mentionsChatGpt = /chatgpt/i.test(statusText);
+  const mentionsApiKey = CODEX_AUTH_STATUS_PATTERNS.apiKey.test(statusText);
+  const mentionsChatGpt = CODEX_AUTH_STATUS_PATTERNS.chatgpt.test(statusText);
+  const looksLoggedIn = CODEX_AUTH_STATUS_PATTERNS.loggedIn.test(statusText);
+  const mentionsNotLoggedIn = CODEX_AUTH_STATUS_PATTERNS.notLoggedIn.test(
+    statusText,
+  );
+
+  if (result.exitCode !== 0 || mentionsNotLoggedIn) {
+    return {
+      installed: true,
+      authenticated: false,
+      detail:
+        "ChatGPT 구독 로그인을 확인할 수 없습니다. 브라우저 로그인 후 상태 확인 버튼을 다시 눌러주세요.",
+    };
+  }
 
   if (mentionsApiKey) {
     return {
@@ -256,7 +383,7 @@ async function codexAuthStatus(cli: LocatedCli): Promise<CliAuthStatus> {
     };
   }
 
-  if (result.exitCode === 0 && mentionsChatGpt) {
+  if (result.exitCode === 0 && looksLoggedIn && mentionsChatGpt) {
     return {
       installed: true,
       authenticated: true,
@@ -506,55 +633,51 @@ function extractClaudeStructuredOutput(stdout: string) {
   );
 }
 
-export async function generateStructuredText<T>({
-  provider: requestedProvider,
-  instructions,
-  input,
-  schema: schemaInput,
-  timeoutMs = 240_000,
-  maxOutputBytes = 2 * 1024 * 1024,
-}: GenerateStructuredTextOptions): Promise<StructuredTextResult<T>> {
-  const provider = resolveCliAiProvider(requestedProvider);
-  const prompt = buildPrompt(instructions, input);
+// These failures mean the selected provider cannot run in this environment
+// (missing CLI, no subscription login, blocked OpenAI/Anthropic network, or a
+// hung call). When a fallback provider is available it is worth trying it.
+const FALLBACK_ELIGIBLE_ERROR_CODES = new Set<CliAiError["code"]>([
+  "cli_not_installed",
+  "authentication_required",
+  "authentication_not_allowed",
+  "cli_timeout",
+  "cli_failed",
+]);
 
-  if (prompt.length > MAX_PROMPT_CHARS) {
-    throw new CliAiError(
-      "prompt_too_large",
-      "생성 요청이 로컬 CLI 허용 크기를 초과했습니다.",
-      413,
-    );
-  }
+function isFallbackEligible(error: unknown) {
+  return error instanceof CliAiError && FALLBACK_ELIGIBLE_ERROR_CODES.has(error.code);
+}
 
-  const { schema, serialized } = unwrapSchema(schemaInput);
+async function runProviderGeneration<T>({
+  provider,
+  prompt,
+  schema,
+  serialized,
+  timeoutMs,
+  maxOutputBytes,
+}: {
+  provider: CliAiProvider;
+  prompt: string;
+  schema: Record<string, unknown>;
+  serialized: string;
+  timeoutMs: number;
+  maxOutputBytes: number;
+}): Promise<StructuredTextResult<T>> {
   const cli = await requireAuthenticatedCli(provider);
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "slideforge-cli-"));
 
   try {
     let args: string[];
+    let schemaPath: string | undefined;
 
     if (provider === "codex") {
-      const schemaPath = path.join(tempDirectory, "output-schema.json");
+      schemaPath = path.join(tempDirectory, "output-schema.json");
       await writeFile(schemaPath, JSON.stringify(schema), {
         encoding: "utf8",
         mode: 0o600,
       });
       args = [
-        ...CODEX_SECURE_CONFIG_ARGS,
-        ...CODEX_DISABLE_TOOL_ARGS,
-        "--ask-for-approval",
-        "never",
-        "exec",
-        "-",
-        "--sandbox",
-        "read-only",
-        "--ephemeral",
-        "--output-schema",
-        schemaPath,
-        "--color",
-        "never",
-        "--skip-git-repo-check",
-        "--ignore-user-config",
-        "--ignore-rules",
+        ...buildCodexExecArgs({ schemaPath, includeFeatureDisables: true }),
       ];
     } else {
       args = [
@@ -572,15 +695,32 @@ export async function generateStructuredText<T>({
     let result;
 
     try {
-      result = await runCliProcess({
-        cli,
-        args,
-        cwd: tempDirectory,
-        env: sanitizeCliEnvironment(),
-        input: prompt,
-        maxOutputBytes: Math.min(Math.max(maxOutputBytes, 64 * 1024), 8 * 1024 * 1024),
-        timeoutMs: Math.min(Math.max(timeoutMs, 10_000), 10 * 60_000),
-      });
+      const boundedOutputBytes = Math.min(
+        Math.max(maxOutputBytes, 64 * 1024),
+        8 * 1024 * 1024,
+      );
+      const boundedTimeoutMs = Math.min(Math.max(timeoutMs, 10_000), 10 * 60_000);
+
+      if (provider === "codex" && schemaPath) {
+        result = await runCodexExec({
+          cli,
+          prompt,
+          schemaPath,
+          tempDirectory,
+          maxOutputBytes: boundedOutputBytes,
+          timeoutMs: boundedTimeoutMs,
+        });
+      } else {
+        result = await runCliProcess({
+          cli,
+          args,
+          cwd: tempDirectory,
+          env: sanitizeCliEnvironment(),
+          input: prompt,
+          maxOutputBytes: boundedOutputBytes,
+          timeoutMs: boundedTimeoutMs,
+        });
+      }
     } catch (error) {
       if (error instanceof CliProcessError && error.code === "timeout") {
         throw new CliAiError(
@@ -599,6 +739,20 @@ export async function generateStructuredText<T>({
 
     if (result.exitCode !== 0) {
       const diagnostic = safeCliDiagnostic(result.stderr);
+      if (looksLikeUsageLimitError(diagnostic)) {
+        throw new CliAiError(
+          "cli_failed",
+          `${providerLabel(provider)} 사용량 한도를 초과했습니다. 잠시 후 다시 시도하거나 다른 제공자로 생성하세요.`,
+          502,
+        );
+      }
+      if (looksLikeConnectivityError(diagnostic)) {
+        throw new CliAiError(
+          "cli_failed",
+          `${providerLabel(provider)} 생성이 네트워크/방화벽 정책으로 차단됐습니다. API 서버(WebSocket/HTTPS) 연결을 허용해야 합니다.`,
+          502,
+        );
+      }
 
       console.error(
         `[SlideForge] ${providerLabel(provider)} exited with code ${result.exitCode}${
@@ -621,14 +775,96 @@ export async function generateStructuredText<T>({
     return {
       data: data as T,
       provider,
-      model:
-        provider === "codex"
-          ? "codex-cli (ChatGPT subscription)"
-          : "claude-code-cli (claude.ai subscription)",
+      model: provider === "codex" ? codexModelLabel() : claudeModelLabel(),
     };
   } finally {
     await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+export async function generateStructuredText<T>({
+  provider: requestedProvider,
+  instructions,
+  input,
+  schema: schemaInput,
+  timeoutMs = 240_000,
+  maxOutputBytes = 2 * 1024 * 1024,
+}: GenerateStructuredTextOptions): Promise<StructuredTextResult<T>> {
+  const provider = resolveCliAiProvider(requestedProvider);
+  const prompt = buildPrompt(instructions, input);
+
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    throw new CliAiError(
+      "prompt_too_large",
+      "생성 요청이 로컬 CLI 허용 크기를 초과했습니다.",
+      413,
+    );
+  }
+
+  const { schema, serialized } = unwrapSchema(schemaInput);
+
+  // Codex is the default provider, but on this machine it frequently fails
+  // (not logged in / OpenAI network blocked). When that happens, fall back to
+  // an authenticated Claude Code session so slide generation still completes.
+  const providersToTry: CliAiProvider[] =
+    provider === "codex" ? ["codex", "claude-code"] : [provider];
+
+  let primaryError: unknown;
+
+  for (let index = 0; index < providersToTry.length; index += 1) {
+    const current = providersToTry[index];
+    const hasNext = index < providersToTry.length - 1;
+
+    try {
+      const outcome = await runProviderGeneration<T>({
+        provider: current,
+        prompt,
+        schema,
+        serialized,
+        timeoutMs,
+        maxOutputBytes,
+      });
+
+      if (index > 0) {
+        console.warn(
+          `[SlideForge] ${providerLabel(providersToTry[0])} 생성이 실패하여 ${providerLabel(current)}로 대체 생성했습니다.`,
+        );
+      }
+
+      return outcome;
+    } catch (error) {
+      if (index === 0) {
+        primaryError = error;
+      }
+
+      if (hasNext && isFallbackEligible(error)) {
+        console.warn(
+          `[SlideForge] ${providerLabel(current)} 생성 실패, 다음 제공자로 우회를 시도합니다: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        continue;
+      }
+
+      // Both the selected provider and its fallback are unusable. Surface a
+      // single, actionable error that names the originally requested provider.
+      if (index > 0) {
+        throw new CliAiError(
+          "cli_failed",
+          `${providerLabel(providersToTry[0])} 생성이 실패했고, 대체 제공자 ${providerLabel(current)}도 사용할 수 없습니다. 두 CLI의 구독 로그인과 네트워크(API 서버) 연결을 확인해 주세요.`,
+          primaryError instanceof CliAiError ? primaryError.httpStatus : 502,
+        );
+      }
+
+      throw error;
+    }
+  }
+
+  // Unreachable: the loop always returns or throws.
+  throw (
+    primaryError ??
+    new CliAiError("cli_failed", "구조화 생성에 실패했습니다.", 502)
+  );
 }
 
 export async function startCliBrowserLogin(provider: CliAiProvider) {
@@ -674,10 +910,10 @@ async function launchCliBrowserLogin(provider: CliAiProvider) {
   const args =
     provider === "codex"
       ? [...CODEX_SECURE_CONFIG_ARGS, "login"]
-      : ["auth", "login"];
+      : ["auth", "login", "--claudeai"];
 
   try {
-    await spawnDetachedCli(cli, args, {
+    await spawnVisibleCli(cli, args, {
       cwd: os.tmpdir(),
       env: sanitizeCliEnvironment(),
     });
