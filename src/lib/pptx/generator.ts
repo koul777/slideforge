@@ -128,8 +128,15 @@ export async function generatePptxBuffer({
       deckRenderMode,
     });
 
-    if (includeNotes && slideData.notes.trim()) {
-      slide.addNotes(slideData.notes);
+    const noteBlocks = [
+      slideData.notes.trim(),
+      slideData.sourceRefs?.length
+        ? `Source refs:\n${slideData.sourceRefs.map((ref) => `- ${ref}`).join("\n")}`
+        : "",
+    ].filter(Boolean);
+
+    if (includeNotes && noteBlocks.length > 0) {
+      slide.addNotes(noteBlocks.join("\n\n"));
     }
   });
 

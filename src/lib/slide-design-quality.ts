@@ -20,7 +20,7 @@ export function getContentLayout(bullets: string[]): ContentLayout {
 
 export function splitBulletText(value: string) {
   const text = value.trim();
-  const match = text.match(/^(.{2,30}?)(?:\s*[:：]\s*|\s+[—–-]\s+)(.+)$/);
+  const match = text.match(/^(.{2,30}?)(?:\s*[:：]\s*|\s+[—–-]\s+)(.+)$/u);
 
   if (!match) {
     return { lead: "", detail: text };

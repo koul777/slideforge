@@ -7,9 +7,23 @@ interface SpeakerNotesProps {
   slide?: GeneratedSlide;
   editable?: boolean;
   onUpdateNotes?: (slideId: string, notes: string) => void;
+  onUpdateSourceRefs?: (slideId: string, sourceRefs: string[]) => void;
 }
 
-export function SpeakerNotes({ slide, editable = false, onUpdateNotes }: SpeakerNotesProps) {
+function parseSourceRefs(value: string) {
+  return value
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+export function SpeakerNotes({
+  slide,
+  editable = false,
+  onUpdateNotes,
+  onUpdateSourceRefs,
+}: SpeakerNotesProps) {
   if (!slide) {
     return (
       <div className="rounded-2xl border border-dashed border-ink-950/15 bg-white/60 p-6 text-sm leading-7 text-ink-950/50">
@@ -42,6 +56,27 @@ export function SpeakerNotes({ slide, editable = false, onUpdateNotes }: Speaker
           {slide.notes || "발표자 노트가 아직 없습니다."}
         </p>
       )}
+      {editable && onUpdateSourceRefs ? (
+        <div className="mt-4 space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Source refs</p>
+          <Textarea
+            className="min-h-[76px] border-sky-100 bg-sky-50/70 text-xs leading-5 text-sky-900"
+            onChange={(event) => onUpdateSourceRefs(slide.id, parseSourceRefs(event.target.value))}
+            placeholder="파일명, 원문 섹션, URL, 표 이름을 한 줄에 하나씩 적으세요."
+            rows={3}
+            value={(slide.sourceRefs ?? []).join("\n")}
+          />
+        </div>
+      ) : slide.sourceRefs?.length ? (
+        <div className="mt-4 rounded-xl border border-sky-100 bg-sky-50/70 p-3">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Source refs</p>
+          <ul className="mt-2 space-y-1 text-xs leading-5 text-sky-900/75">
+            {slide.sourceRefs.map((ref) => (
+              <li key={ref}>{ref}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

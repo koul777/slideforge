@@ -108,6 +108,8 @@ export async function POST(request: Request) {
     slide.kpiCards?.length
       ? `- KPI: ${slide.kpiCards.map((k) => `${k.label}=${k.value}`).join(", ")}`
       : "",
+    slide.notes ? `- 발표자 노트: ${slide.notes.slice(0, 4000)}` : "",
+    slide.sourceRefs?.length ? `- 출처 힌트: ${slide.sourceRefs.join(" / ")}` : "",
     "",
     source
       ? "원문·소스 (이 내용과 대조해 검증):\n" + source.slice(0, 12000)

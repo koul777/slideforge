@@ -1,16 +1,20 @@
 ﻿"use client";
 
+import Image from "next/image";
+
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { AIProviderLogin } from "@/components/wizard/AIProviderLogin";
+import { MAX_SOURCE_CHARS } from "@/lib/ai-request-validation";
 import { cn } from "@/lib/utils";
 import { OptionCard, SectionLabel } from "@/components/wizard/OptionCard";
 import { useSlideStore } from "@/store/useSlideStore";
 import {
   deckFormatDescriptions,
   deckFormatLabels,
+  deckRenderModeDescriptions,
   deckRenderModeLabels,
   generationModeDescriptions,
   generationModeLabels,
@@ -67,9 +71,33 @@ export function Step1Topic() {
 
   const isDirectText = inputMode === "direct-text";
   const contentLength = content.trim().length;
+  const isContentOverLimit = content.length > MAX_SOURCE_CHARS;
 
   return (
     <div className="mx-auto grid max-w-5xl gap-8 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:gap-10">
+      <div className="xl:col-span-2">
+        <div className="relative min-h-[260px] overflow-hidden rounded-xl border border-hairline bg-ink-950 shadow-[0_18px_48px_-32px_rgba(15,23,42,0.45)] sm:min-h-[330px]">
+          <Image
+            alt="SlideForge AI 프레젠테이션 제작 화면을 상징하는 대표 이미지"
+            className="absolute inset-0 h-full w-full object-cover"
+            fill
+            priority
+            sizes="(min-width: 1280px) 1024px, 100vw"
+            src="/slideforge-cover.png"
+          />
+          <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(15,23,42,0.88)_0%,rgba(15,23,42,0.58)_37%,rgba(15,23,42,0.08)_72%)]" />
+          <div className="relative flex min-h-[260px] max-w-xl flex-col justify-end px-5 py-6 text-white sm:min-h-[330px] sm:px-8 sm:py-8">
+            <p className="eyebrow text-ember-soft">SlideForge</p>
+            <h2 className="mt-3 max-w-lg text-2xl font-bold leading-tight tracking-normal [word-break:keep-all] sm:text-5xl">
+              AI 프레젠테이션 스튜디오
+            </h2>
+            <p className="mt-4 max-w-md text-sm leading-6 text-white/72 [word-break:keep-all] sm:text-base">
+              주제와 원문에서 슬라이드 초안을 만들고, 편집·저장·불러오기·PPT/PDF 내보내기까지 한 화면에서 이어갑니다.
+            </p>
+          </div>
+        </div>
+      </div>
+
       <div className="xl:col-span-2">
         <AIProviderLogin />
       </div>
@@ -136,6 +164,11 @@ export function Step1Topic() {
                 보고서, 강의록, 기사, 메모를 그대로 붙여 넣으세요. 선택한 구독형 AI가 {slideCount}장 슬라이드로
                 재구성합니다.
               </p>
+              {isContentOverLimit ? (
+                <p className="mt-2 text-[13px] leading-5 text-red-600">
+                  원문은 최대 {MAX_SOURCE_CHARS.toLocaleString("ko-KR")}자까지 생성에 사용할 수 있습니다. 핵심 자료만 남겨 주세요.
+                </p>
+              ) : null}
               <Textarea
                 autoFocus
                 className="mt-3 min-h-[220px] border-hairline bg-white text-[15px] leading-7 focus-visible:ring-ember lg:min-h-[280px]"
@@ -154,13 +187,22 @@ export function Step1Topic() {
       <div className="space-y-7">
         <div className="space-y-3">
           <SectionLabel>Output</SectionLabel>
-          <OptionCard
-            active={deckRenderMode === "editable"}
-            compact
-            description="텍스트·도형·차트를 바로 편집합니다. 외부 이미지 API를 호출하지 않아 별도 API 비용이 없습니다."
-            onSelect={() => setDeckRenderMode("editable")}
-            title={`${deckRenderModeLabels.editable} (API 비용 없음)`}
-          />
+          <div className="grid gap-2">
+            <OptionCard
+              active={deckRenderMode === "editable"}
+              compact
+              description={`${deckRenderModeDescriptions.editable} API 비용 없이 빠르게 초안을 다듬습니다.`}
+              onSelect={() => setDeckRenderMode("editable")}
+              title={`${deckRenderModeLabels.editable} (권장)`}
+            />
+            <OptionCard
+              active={deckRenderMode === "image-deck"}
+              compact
+              description={`${deckRenderModeDescriptions["image-deck"]} 이미지 API가 연결된 환경에서 사용하세요. 현재 공개 빌드는 프롬프트·텍스트 오버레이 검토 중심입니다.`}
+              onSelect={() => setDeckRenderMode("image-deck")}
+              title={`${deckRenderModeLabels["image-deck"]} (이미지 API 필요)`}
+            />
+          </div>
         </div>
 
         <div className="space-y-3">
@@ -218,7 +260,7 @@ export function Step1Topic() {
                     ? "근거까지 담는 확장 구성"
                     : "도입–본론–정리 기본 구성"}
               </p>
-              <p className="text-3xl font-bold tabular-nums tracking-tight text-ink-950">
+              <p className="text-3xl font-bold tabular-nums tracking-normal text-ink-950">
                 {slideCount}
                 <span className="ml-1 text-sm font-medium text-ink-950/40">장</span>
               </p>

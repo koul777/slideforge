@@ -80,7 +80,7 @@ export function ExportModal({
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.28em] text-slate-400">Export Workspace</p>
-              <h3 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">보내기 옵션</h3>
+              <h3 className="mt-3 text-2xl font-semibold tracking-normal text-slate-950">내보내기 옵션</h3>
               <p className="mt-3 max-w-xl text-sm leading-6 text-slate-500">
                 PowerPoint 또는 PDF로 현재 편집 상태를 내려받습니다. PPTX는 차트·이미지 편집에, PDF는 공유·인쇄에 적합합니다.
               </p>

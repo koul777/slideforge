@@ -83,6 +83,32 @@ function splitBullets(bullets: string[]) {
   return [bullets.slice(0, midpoint), bullets.slice(midpoint)];
 }
 
+function splitBulletLeadDetail(bullet: string) {
+  const text = bullet.trim();
+  const match = text.match(/^(.{2,26}?)(?:\s*[:：]\s*|\s+[—–-]\s+)(.+)$/u);
+
+  if (!match) {
+    return { lead: "", detail: text };
+  }
+
+  return {
+    lead: match[1].trim(),
+    detail: match[2].trim(),
+  };
+}
+
+function getCardGridShape(itemCount: number) {
+  if (itemCount <= 3) {
+    return { columns: itemCount, rows: 1 };
+  }
+
+  if (itemCount <= 4) {
+    return { columns: 2, rows: 2 };
+  }
+
+  return { columns: 3, rows: Math.ceil(itemCount / 3) };
+}
+
 function drawFooterLabel(slide: Slide, theme: PptThemeDefinition, fontFace: string, size: SlideSizePreset) {
   slide.addText("SlideForge", {
     x: 0.7,
@@ -446,11 +472,15 @@ function drawTitleSlide({ slide, data, theme, fontFace, size }: RenderSlideOptio
 }
 
 function drawContentSlide({ slide, data, theme, fontFace, size }: RenderSlideOptions) {
-  const bulletCount = Math.max(data.bullets.length, 1);
-  const bulletFontSize = bulletCount >= 4 ? 15.5 : 17;
-  const bulletLineHeight = bulletCount >= 4 ? 0.8 : 0.94;
-  const panelY = data.subtitle?.trim() ? 1.98 : 1.78;
-  const panelHeight = Math.min(size.height - 2.25, 1.05 + bulletCount * bulletLineHeight);
+  const bullets = data.bullets.slice(0, 8);
+  const bulletCount = Math.max(bullets.length, 1);
+  const { columns, rows } = getCardGridShape(bulletCount);
+  const gridTop = data.subtitle?.trim() ? 1.92 : 1.72;
+  const gap = 0.22;
+  const cardW = (size.width - 1.72 - gap * (columns - 1)) / columns;
+  const cardH = (size.height - gridTop - 0.72 - gap * (rows - 1)) / rows;
+  const titleFontSize = rows >= 3 ? 12 : columns >= 3 ? 12.6 : 14;
+  const bodyFontSize = rows >= 3 ? 11.4 : columns >= 3 ? 12.4 : 14.2;
 
   drawVariantBackdrop(slide, theme, size);
   drawFooterLabel(slide, theme, fontFace, size);
@@ -491,20 +521,104 @@ function drawContentSlide({ slide, data, theme, fontFace, size }: RenderSlideOpt
     });
   }
 
-  addPanel(slide, theme, 0.86, panelY, size.width - 1.72, panelHeight, 2);
+  if (bullets.length === 0) {
+    addPanel(slide, theme, 0.86, gridTop, size.width - 1.72, size.height - gridTop - 0.72, 2);
+    slide.addText("핵심 메시지를 입력해 주세요.", {
+      x: 1.08,
+      y: gridTop + 0.28,
+      w: size.width - 2.2,
+      h: 0.4,
+      fontFace,
+      fontSize: 15,
+      color: theme.muted,
+      margin: 0,
+      fit: "shrink",
+    });
+    return;
+  }
 
-  addBulletList({
-    slide,
-    bullets: data.bullets,
-    x: 1.08,
-    y: panelY + 0.3,
-    width: size.width - 2.2,
-    fontFace,
-    fontSize: bulletFontSize,
-    lineHeight: bulletLineHeight,
-    markerSize: 0.12,
-    markerColor: theme.accent,
-    textColor: theme.text,
+  bullets.forEach((bullet, index) => {
+    const col = index % columns;
+    const row = Math.floor(index / columns);
+    const x = 0.86 + col * (cardW + gap);
+    const y = gridTop + row * (cardH + gap);
+    const parts = splitBulletLeadDetail(bullet);
+    const badgeColor = index % 2 ? theme.accentAlt : theme.accent;
+
+    addPanel(slide, theme, x, y, cardW, cardH, 2);
+
+    slide.addShape("rect", {
+      x,
+      y,
+      w: cardW,
+      h: 0.05,
+      fill: { color: badgeColor },
+      line: { color: badgeColor, transparency: 100 },
+    });
+
+    slide.addShape("ellipse", {
+      x: x + 0.2,
+      y: y + 0.2,
+      w: 0.32,
+      h: 0.32,
+      fill: { color: badgeColor },
+      line: { color: badgeColor, transparency: 100 },
+    });
+
+    slide.addText(String(index + 1), {
+      x: x + 0.2,
+      y: y + 0.105,
+      w: 0.32,
+      h: 0.18,
+      align: "center",
+      fontFace,
+      fontSize: 9.5,
+      bold: true,
+      color: theme.markerText,
+      margin: 0,
+      valign: "middle",
+    });
+
+    if (parts.lead) {
+      slide.addText(parts.lead, {
+        x: x + 0.62,
+        y: y + 0.19,
+        w: cardW - 0.82,
+        h: 0.32,
+        fontFace,
+        fontSize: titleFontSize,
+        bold: true,
+        color: theme.text,
+        margin: 0,
+        fit: "shrink",
+      });
+      slide.addText(parts.detail, {
+        x: x + 0.2,
+        y: y + 0.64,
+        w: cardW - 0.4,
+        h: cardH - 0.82,
+        fontFace,
+        fontSize: bodyFontSize,
+        color: theme.muted,
+        margin: 0,
+        fit: "shrink",
+        valign: "top",
+      });
+      return;
+    }
+
+    slide.addText(bullet, {
+      x: x + 0.62,
+      y: y + 0.16,
+      w: cardW - 0.82,
+      h: cardH - 0.32,
+      fontFace,
+      fontSize: bodyFontSize + 1,
+      color: theme.text,
+      margin: 0,
+      fit: "shrink",
+      valign: "middle",
+    });
   });
 }
 

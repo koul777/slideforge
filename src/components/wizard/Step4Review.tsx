@@ -1,24 +1,26 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { DownloadButton } from "@/components/export/DownloadButton";
-import { ProjectFileControls } from "@/components/project/ProjectFileControls";
 import { SlideList } from "@/components/preview/SlideList";
 import { SlidePreview } from "@/components/preview/SlidePreview";
 import { SlidePromptPanel } from "@/components/preview/SlidePromptPanel";
 import { SpeakerNotes } from "@/components/preview/SpeakerNotes";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchAIAuthStatus, getAIProviderBlockReason } from "@/lib/ai-auth-client";
+import { auditDeckQuality, type DeckQualityIssue } from "@/lib/deck-quality";
 import { extractTextFromSlideImage } from "@/lib/detach-slide-text-client";
 import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
 import { persistSlideImages } from "@/lib/slide-image-store";
+import { regenerateSlideWithImages } from "@/lib/regenerate-slide-client";
 import { regenerateSlideImageOnly } from "@/lib/regenerate-slide-image-client";
 import { useSlideStore } from "@/store/useSlideStore";
-import { slideTypeLabels, type FactCheckResult } from "@/types";
+import { slideTypeLabels, type FactCheckResult, type OutlineSlide, type SlideType } from "@/types";
 
 interface Step4ReviewProps {
   errorMessage?: string | null;
@@ -49,6 +51,7 @@ export function Step4Review({
     reorderSlides,
     selectedSlideIndex,
     setIsGenerating,
+    setOutline,
     setSelectedSlideIndex,
     slideCount,
     slides,
@@ -82,6 +85,7 @@ export function Step4Review({
     selectedSlideIndex: state.selectedSlideIndex,
     isGenerating: state.isGenerating,
     setIsGenerating: state.setIsGenerating,
+    setOutline: state.setOutline,
     setSelectedSlideIndex: state.setSelectedSlideIndex,
     updateSlide: state.updateSlide,
     deleteSlide: state.deleteSlide,
@@ -92,6 +96,7 @@ export function Step4Review({
   }));
 
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
+  const [isRegeneratingText, setIsRegeneratingText] = useState(false);
   const [isRegeneratingImage, setIsRegeneratingImage] = useState(false);
   const [isFactChecking, setIsFactChecking] = useState(false);
   const [factCheckResult, setFactCheckResult] = useState<FactCheckResult | null>(null);
@@ -108,8 +113,31 @@ export function Step4Review({
   ).length;
   const completedImageCount = slides.filter((slide) => slide.imageData).length;
   const textOverlayCount = slides.filter((slide) => slide.textOverlayMode).length;
+  const qualityAudit = useMemo(
+    () => auditDeckQuality(slides, deckRenderMode),
+    [deckRenderMode, slides],
+  );
+  const isOutlineReady = outline.every(
+    (item) => item.title.trim().length > 0 && item.summary.trim().length > 0,
+  );
 
-  const isBusy = isRegeneratingImage || isFactChecking || isBatchRegenerating || isDetachingText;
+  const isBusy =
+    isRegeneratingText ||
+    isRegeneratingImage ||
+    isFactChecking ||
+    isBatchRegenerating ||
+    isDetachingText;
+
+  const editableOutlineTypes: SlideType[] = [
+    "title",
+    "section",
+    "content",
+    "comparison",
+    "chart",
+    "kpi",
+    "image_content",
+    "summary",
+  ];
 
   useEffect(() => {
     setFactCheckResult(null);
@@ -201,6 +229,83 @@ export function Step4Review({
     }
   };
 
+  const handleUpdateOutlineItem = (
+    slideNumber: number,
+    updates: Partial<Pick<OutlineSlide, "type" | "title" | "summary">>,
+  ) => {
+    setOutline(
+      outline.map((item) =>
+        item.slideNumber === slideNumber
+          ? {
+              ...item,
+              ...updates,
+            }
+          : item,
+      ),
+    );
+  };
+
+  const handleRegenerateSlideText = async () => {
+    if (!selectedSlide) {
+      return;
+    }
+
+    try {
+      setRegenerateError(null);
+      setTextEditMessage(null);
+
+      const authStatus = await fetchAIAuthStatus();
+      const authBlockReason = getAIProviderBlockReason(authStatus, aiProvider);
+
+      if (authBlockReason) {
+        throw new Error(authBlockReason);
+      }
+
+      setIsRegeneratingText(true);
+      setIsGenerating(true);
+
+      const slideIssues = qualityAudit.issues
+        .filter((issue) => issue.slideNumber === selectedSlide.slideNumber)
+        .map((issue) => `- ${issue.title}: ${issue.detail}`)
+        .join("\n");
+      const updated = await regenerateSlideWithImages({
+        aiProvider,
+        slide: selectedSlide,
+        deckTitle: title || "프레젠테이션",
+        purpose,
+        tone,
+        preferredLayoutType: selectedSlide.type,
+        visualStyle,
+        theme,
+        deckFormat,
+        deckRenderMode,
+        stylePrompt,
+        content,
+        instruction: [
+          "프로 품질 체크에서 지적된 항목을 해결하라.",
+          "액션 타이틀, 1문장 subtitle, 구체적인 3~6개 bullet, 근거/가정/리스크가 보이는 notes를 강화하라.",
+          deckRenderMode === "image-deck"
+            ? "이미지 프롬프트는 카드 본문 22~26pt 느낌, 작은 캡션 금지, JSON 텍스트 전부 렌더 지시를 포함하라."
+            : "편집형 PPT에 맞게 imagePrompt는 비우고 네이티브 텍스트·카드·차트 구조만 설계하라.",
+          slideIssues ? `현재 감지된 이슈:\n${slideIssues}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+
+      replaceSlide(updated);
+
+      if (updated.imageData) {
+        void persistSlideImages([updated]);
+      }
+    } catch (error) {
+      setRegenerateError(error instanceof Error ? error.message : "슬라이드 보강 실패");
+    } finally {
+      setIsRegeneratingText(false);
+      setIsGenerating(false);
+    }
+  };
+
   const handleEnableTextOverlay = (fromImageOcr = false) => {
     if (!selectedSlide?.imageData) {
       return;
@@ -250,7 +355,7 @@ export function Step4Review({
     slides
       .filter((slide) => slide.imageData)
       .forEach((slide) => updateSlide(slide.id, { textOverlayMode: true }));
-    setTextEditMessage("모든 완성 슬라이드를 텍스트 편집 모드로 전환했습니다. PPT보내기 시 편집 가능한 글자로 저장됩니다.");
+    setTextEditMessage("모든 완성 슬라이드를 텍스트 편집 모드로 전환했습니다. PPT 내보내기 시 편집 가능한 글자로 저장됩니다.");
   };
 
   const handleFactCheck = async () => {
@@ -275,7 +380,10 @@ export function Step4Review({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           aiProvider,
-          slide: selectedSlide,
+          slide: {
+            ...selectedSlide,
+            imageData: undefined,
+          },
           sourceContent: content,
           deckTitle: title || "프레젠테이션",
         }),
@@ -353,11 +461,53 @@ export function Step4Review({
     }
   };
 
+  const renderQualityIssue = (issue: DeckQualityIssue, index: number) => {
+    const slideIndex = issue.slideNumber
+      ? slides.findIndex((slide) => slide.slideNumber === issue.slideNumber)
+      : -1;
+    const isCritical = issue.severity === "critical";
+    const className = isCritical
+      ? "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-950"
+      : "rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950";
+    const interactiveClassName = isCritical
+      ? `${className} w-full text-left transition hover:border-red-300 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-300`
+      : `${className} w-full text-left transition hover:border-amber-300 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-300`;
+    const contentNode = (
+      <>
+        <p className="flex flex-wrap items-center gap-1.5 font-semibold">
+          <span>{issue.slideNumber ? `${issue.slideNumber}장 · ` : ""}{issue.title}</span>
+          <span className="rounded-full bg-white/70 px-1.5 py-0.5 text-[10px]">
+            {isCritical ? "수정 우선" : "보완"}
+          </span>
+        </p>
+        <p className={`mt-0.5 leading-5 ${isCritical ? "text-red-900/75" : "text-amber-900/75"}`}>{issue.detail}</p>
+      </>
+    );
+
+    if (slideIndex < 0) {
+      return (
+        <div className={className} key={`${issue.title}-${issue.slideNumber ?? "deck"}-${index}`}>
+          {contentNode}
+        </div>
+      );
+    }
+
+    return (
+      <button
+        className={interactiveClassName}
+        key={`${issue.title}-${issue.slideNumber ?? "deck"}-${index}`}
+        onClick={() => setSelectedSlideIndex(slideIndex)}
+        type="button"
+      >
+        {contentNode}
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <ProjectFileControls title={title || "SlideForge"} />
           <span className="rounded-lg border border-hairline bg-white px-3 py-1 text-xs font-medium tabular-nums text-ink-950/55">
             설정 {slideCount}장{slides.length > 0 ? ` · 생성 ${slides.length}장` : ""}
           </span>
@@ -374,6 +524,47 @@ export function Step4Review({
       </div>
 
       <div className="space-y-5">
+        {slides.length > 0 ? (
+          <div className="rounded-xl border border-hairline bg-white px-5 py-4">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold text-ink-950">프로 품질 체크</p>
+                  <span className="rounded-full bg-ink-950 px-2.5 py-1 text-xs font-bold text-white">
+                    {qualityAudit.grade}
+                  </span>
+                  <span className="rounded-full bg-paper-soft px-2.5 py-1 text-xs font-semibold tabular-nums text-ink-950/60">
+                    {qualityAudit.score}/100
+                  </span>
+                </div>
+                <p className="mt-1 text-sm leading-6 text-ink-950/60">{qualityAudit.summary}</p>
+                {qualityAudit.strengths.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {qualityAudit.strengths.map((item) => (
+                      <span
+                        className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800"
+                        key={item}
+                      >
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              {qualityAudit.issues.length > 0 ? (
+                <div className="grid min-w-0 gap-2 lg:w-[48%]">
+                  {qualityAudit.issues.slice(0, 5).map(renderQualityIssue)}
+                  {qualityAudit.issues.length > 5 ? (
+                    <p className="text-xs text-ink-950/45">
+                      외 {qualityAudit.issues.length - 5}개 항목은 슬라이드별로 수정하면서 줄이면 됩니다.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         {errorMessage ? (
           <div className="flex flex-col gap-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm leading-6 text-red-700">{errorMessage}</p>
@@ -399,7 +590,7 @@ export function Step4Review({
             <div>
               <p className="text-sm font-semibold text-ink-950">텍스트 편집 (PowerPoint 그림 편집과 유사)</p>
               <p className="mt-0.5 text-sm leading-6 text-ink-950/60">
-                이미지 위에 편집 가능한 글자 레이어를 올립니다. 수정 후 「이미지 재생성」으로 반영하거나, PPT로내면
+                이미지 위에 편집 가능한 글자 레이어를 올립니다. 수정 후 「이미지 재생성」으로 반영하거나, PPT로 내보내면
                 텍스트를 PowerPoint에서 직접 고칠 수 있습니다.
                 {textOverlayCount > 0 ? ` (${textOverlayCount}장 편집 모드)` : ""}
               </p>
@@ -495,6 +686,14 @@ export function Step4Review({
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={isGenerating || isBusy}
+                      onClick={handleRegenerateSlideText}
+                      size="sm"
+                      variant="ember"
+                    >
+                      {isRegeneratingText ? "보강 중..." : "이 슬라이드 프로 보강"}
+                    </Button>
                     {deckRenderMode === "image-deck" ? (
                       <Button
                         disabled={isGenerating || isBusy}
@@ -654,6 +853,7 @@ export function Step4Review({
               <SpeakerNotes
                 editable
                 onUpdateNotes={(slideId, notes) => updateSlide(slideId, { notes })}
+                onUpdateSourceRefs={(slideId, sourceRefs) => updateSlide(slideId, { sourceRefs })}
                 slide={selectedSlide}
               />
             </div>
@@ -663,7 +863,7 @@ export function Step4Review({
             <div className="rounded-xl border border-ember-line bg-ember-tint px-5 py-4">
               <p className="text-sm font-semibold text-ink-950">아웃라인 검토</p>
               <p className="mt-1 text-sm leading-6 text-ink-950/60">
-                승인하면 이 구조대로 슬라이드를 생성합니다. 수정이 필요하면 Step 2에서 스타일 지시를 바꾼 뒤 아웃라인을 다시 생성하세요.
+                타입·제목·요약을 바로 고친 뒤 승인하면 이 구조대로 슬라이드를 생성합니다.
               </p>
             </div>
             <ol className="space-y-2.5">
@@ -674,18 +874,51 @@ export function Step4Review({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="eyebrow text-ink-950/35">#{item.slideNumber}</span>
-                    <span className="rounded-md bg-paper-soft px-2 py-0.5 text-[10px] font-semibold uppercase text-ink-950/55">
-                      {slideTypeLabels[item.type]}
-                    </span>
+                    <select
+                      aria-label={`아웃라인 ${item.slideNumber} 타입`}
+                      className="rounded-md border border-hairline bg-paper-soft px-2 py-1 text-[11px] font-semibold text-ink-950/70"
+                      onChange={(event) =>
+                        handleUpdateOutlineItem(item.slideNumber, {
+                          type: event.target.value as SlideType,
+                        })
+                      }
+                      value={item.type}
+                    >
+                      {editableOutlineTypes.map((type) => (
+                        <option key={type} value={type}>
+                          {slideTypeLabels[type]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <p className="mt-2 font-semibold text-ink-950">{item.title}</p>
-                  <p className="mt-1 text-sm leading-6 text-ink-950/55">{item.summary}</p>
+                  <Input
+                    aria-label={`아웃라인 ${item.slideNumber} 제목`}
+                    className="mt-2 h-10 border-hairline bg-white font-semibold"
+                    onChange={(event) =>
+                      handleUpdateOutlineItem(item.slideNumber, { title: event.target.value })
+                    }
+                    value={item.title}
+                  />
+                  <Textarea
+                    aria-label={`아웃라인 ${item.slideNumber} 요약`}
+                    className="mt-2 min-h-[78px] border-hairline bg-white text-sm leading-6"
+                    onChange={(event) =>
+                      handleUpdateOutlineItem(item.slideNumber, { summary: event.target.value })
+                    }
+                    rows={3}
+                    value={item.summary}
+                  />
                 </li>
               ))}
             </ol>
             <div className="flex flex-wrap gap-3">
               {onApproveOutline ? (
-                <Button disabled={isGenerating} onClick={onApproveOutline} size="lg" variant="ember">
+                <Button
+                  disabled={isGenerating || !isOutlineReady}
+                  onClick={onApproveOutline}
+                  size="lg"
+                  variant="ember"
+                >
                   {isGenerating ? "슬라이드 생성 중..." : "아웃라인 승인 후 슬라이드 생성"}
                 </Button>
               ) : null}
@@ -695,6 +928,9 @@ export function Step4Review({
                 </Button>
               ) : null}
             </div>
+            {!isOutlineReady ? (
+              <p className="text-sm text-red-600">모든 아웃라인 항목의 제목과 요약을 입력해야 승인할 수 있습니다.</p>
+            ) : null}
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-ink-950/15 bg-white/60 px-6 py-16 text-center">

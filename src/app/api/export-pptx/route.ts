@@ -1,42 +1,40 @@
 ﻿import { NextResponse } from "next/server";
 
+import { isBoundedString, isOneOf, isRecord, isSafeSlideInput } from "@/lib/ai-request-validation";
 import { generatePptxBuffer, getDefaultExportFileName, sanitizePptFileName } from "@/lib/pptx/generator";
-import type { ExportPptxRequest, GeneratedSlide } from "@/types";
+import type { ExportPptxRequest } from "@/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function isValidSlide(slide: unknown): slide is GeneratedSlide {
-  if (!slide || typeof slide !== "object") {
-    return false;
-  }
-
-  const candidate = slide as Record<string, unknown>;
-
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.slideNumber === "number" &&
-    typeof candidate.type === "string" &&
-    typeof candidate.title === "string" &&
-    Array.isArray(candidate.bullets) &&
-    candidate.bullets.every((bullet) => typeof bullet === "string") &&
-    typeof candidate.notes === "string"
-  );
-}
-
 function isValidRequestBody(body: unknown): body is ExportPptxRequest {
-  if (!body || typeof body !== "object") {
+  if (!isRecord(body)) {
     return false;
   }
 
-  const candidate = body as Record<string, unknown>;
-
   return (
-    Array.isArray(candidate.slides) &&
-    candidate.slides.every(isValidSlide) &&
-    typeof candidate.theme === "string" &&
-    typeof candidate.font === "string" &&
-    typeof candidate.title === "string"
+    Array.isArray(body.slides) &&
+    body.slides.length <= 100 &&
+    body.slides.every(isSafeSlideInput) &&
+    isOneOf(
+      body.theme,
+      [
+        "modern-dark",
+        "clean-white",
+        "gradient-blue",
+        "nature-green",
+        "corporate-navy",
+        "creative-coral",
+      ] as const,
+    ) &&
+    isOneOf(body.font, ["Pretendard", "Noto Sans KR", "IBM Plex Sans KR"] as const) &&
+    isBoundedString(body.title, 500, 1) &&
+    (body.fileName === undefined || isBoundedString(body.fileName, 260)) &&
+    (body.slideSize === undefined || isOneOf(body.slideSize, ["wide", "standard"] as const)) &&
+    (body.includeNotes === undefined || typeof body.includeNotes === "boolean") &&
+    (body.embedFonts === undefined || typeof body.embedFonts === "boolean") &&
+    (body.deckRenderMode === undefined ||
+      isOneOf(body.deckRenderMode, ["editable", "image-deck"] as const))
   );
 }
 

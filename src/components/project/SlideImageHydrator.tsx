@@ -5,18 +5,25 @@ import { useEffect, useRef } from "react";
 import { persistSlideImages, restoreSlideImages } from "@/lib/slide-image-store";
 import { useSlideStore } from "@/store/useSlideStore";
 
-/** localStorage persist에서 제외된 imageData를 IndexedDB에서 복원·동기화 */
+/** sessionStorage persist에서 제외된 imageData를 IndexedDB에서 복원·동기화 */
 export function SlideImageHydrator() {
   const slides = useSlideStore((state) => state.slides);
   const setSlides = useSlideStore((state) => state.setSlides);
-  const restoreAttempted = useRef(false);
+  const lastRestoreSignature = useRef<string | null>(null);
 
   useEffect(() => {
-    if (restoreAttempted.current || slides.length === 0) {
+    if (slides.length === 0) {
+      lastRestoreSignature.current = null;
       return;
     }
 
-    restoreAttempted.current = true;
+    const signature = slides.map((slide) => slide.id).join("|");
+
+    if (lastRestoreSignature.current === signature) {
+      return;
+    }
+
+    lastRestoreSignature.current = signature;
 
     void restoreSlideImages(slides).then((restored) => {
       const needsUpdate = restored.some(

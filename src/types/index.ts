@@ -81,6 +81,7 @@ export interface GeneratedSlide {
   subtitle?: string;
   bullets: string[];
   notes: string;
+  sourceRefs?: string[];
   imagePrompt?: string;
   imageData?: string;
   /** true면 이미지는 배경만, 제목·bullet은 편집 가능한 텍스트 레이어로 표시 */
@@ -96,6 +97,7 @@ export interface AISlide {
   subtitle?: string;
   bullets?: string[];
   notes?: string;
+  sourceRefs?: string[];
   imagePrompt?: string;
   chartType?: ChartType | "none";
   chartLabels?: string[];
@@ -129,8 +131,11 @@ export interface GenerateOutlineRequest {
   tone: Tone;
   slideCount: number;
   content: string;
+  theme?: ThemeId;
+  font?: FontOption;
   deckFormat?: DeckFormat;
   visualStyle?: VisualStyle;
+  deckRenderMode?: DeckRenderMode;
   stylePrompt?: string;
 }
 
@@ -204,10 +209,9 @@ export interface ThemeOption {
 }
 
 export const stepLabels: Array<{ step: SlideStep; label: string; caption: string }> = [
-  { step: 1, label: "기본 설정", caption: "모드와 주제" },
-  { step: 2, label: "콘텐츠 설정", caption: "AI 생성 / 직접 입력" },
-  { step: 3, label: "스타일 설정", caption: "프롬프트 또는 테마" },
-  { step: 4, label: "편집 및 다운로드", caption: "프롬프트·이미지·내보내기" },
+  { step: 1, label: "기본 설정", caption: "주제와 분량" },
+  { step: 2, label: "콘텐츠", caption: "내용 · 이미지 지시" },
+  { step: 3, label: "생성 · 내보내기", caption: "프롬프트 · 이미지" },
 ];
 
 export const inputModeLabels: Record<InputMode, string> = {

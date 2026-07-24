@@ -1,46 +1,56 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { OptionCard, SectionLabel } from "@/components/wizard/OptionCard";
+import { SectionLabel } from "@/components/wizard/OptionCard";
+import { Step3Design } from "@/components/wizard/Step3Design";
+import { MAX_SOURCE_CHARS } from "@/lib/ai-request-validation";
 import { useSlideStore } from "@/store/useSlideStore";
-import { visualStyleDescriptions, visualStyleLabels, type VisualStyle } from "@/types";
+
+interface ExtractFileResponse {
+  text?: string;
+  preview?: string;
+  charCount?: number;
+  fileType?: string;
+  error?: string;
+}
+
+interface ImportedSourceFile {
+  file: File;
+  data: ExtractFileResponse;
+  extracted: string;
+}
 
 export function Step2Content() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const {
     content,
     inputMode,
     setContent,
     setSourceUrl,
-    setStylePrompt,
     slideCount,
     sourceUrl,
-    stylePrompt,
-    visualStyle,
-    setVisualStyle,
   } = useSlideStore((state) => ({
     inputMode: state.inputMode,
     slideCount: state.slideCount,
     content: state.content,
     sourceUrl: state.sourceUrl,
-    stylePrompt: state.stylePrompt,
-    visualStyle: state.visualStyle,
     setContent: state.setContent,
     setSourceUrl: state.setSourceUrl,
-    setStylePrompt: state.setStylePrompt,
-    setVisualStyle: state.setVisualStyle,
   }));
 
   const [extractError, setExtractError] = useState<string | null>(null);
   const [extractPreview, setExtractPreview] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [fileImportMessage, setFileImportMessage] = useState<string | null>(null);
 
   const contentLength = content.trim().length;
   const isDirectText = inputMode === "direct-text";
+  const isContentOverLimit = content.length > MAX_SOURCE_CHARS;
 
   const handleExtractYouTube = async () => {
     const url = sourceUrl.trim();
@@ -95,6 +105,64 @@ export function Step2Content() {
     }
   };
 
+  const handleSourceFiles = async (files: File[]) => {
+    if (files.length === 0) {
+      return;
+    }
+
+    try {
+      setFileImportMessage(null);
+      setIsExtracting(true);
+
+      const imported: ImportedSourceFile[] = [];
+
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const response = await fetch("/api/extract-file", {
+          method: "POST",
+          body: formData,
+        });
+        const data = (await response.json()) as ExtractFileResponse;
+
+        if (!response.ok || !data.text) {
+          throw new Error(`${file.name}: ${data.error || "파일 추출에 실패했습니다."}`);
+        }
+
+        imported.push({
+          file,
+          data,
+          extracted: data.text.trim(),
+        });
+      }
+
+      const importedText = imported
+        .map(({ file, extracted }) => `[업로드 자료: ${file.name}]\n\n${extracted}`)
+        .join("\n\n---\n\n");
+      const nextContent = content.trim()
+        ? `${content.trim()}\n\n---\n\n${importedText}`
+        : importedText;
+      const totalChars = imported.reduce(
+        (sum, item) => sum + (item.data.charCount ?? item.extracted.length),
+        0,
+      );
+      const first = imported[0];
+
+      setContent(nextContent);
+      setExtractPreview(first.data.preview || first.extracted.slice(0, 500));
+      setFileImportMessage(
+        imported.length === 1
+          ? `${first.file.name} · ${first.data.fileType?.toUpperCase() ?? "FILE"} · ${totalChars.toLocaleString("ko-KR")}자 추가`
+          : `${imported.length.toLocaleString("ko-KR")}개 자료 · ${totalChars.toLocaleString("ko-KR")}자 추가`,
+      );
+    } catch (error) {
+      setFileImportMessage(error instanceof Error ? error.message : "파일을 읽지 못했습니다.");
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
   const sourceTextEditor = (
     <div className="space-y-2">
       <div className="flex items-baseline justify-between gap-3">
@@ -132,45 +200,14 @@ export function Step2Content() {
       />
       <p className="text-[13px] leading-5 text-ink-950/45">
         {isDirectText
-          ? `입력한 원문을 ${slideCount}장 슬라이드로 재구성한 뒤, 장별 ChatGPT 이미지 프롬프트를 만듭니다.`
+          ? `입력한 원문을 ${slideCount}장 슬라이드로 재구성하고, 선택한 출력 방식에 맞춰 편집형 슬라이드 또는 이미지 지시를 만듭니다.`
           : "비워 두면 주제와 목적만으로 초안을 만듭니다."}
       </p>
-    </div>
-  );
-
-  const stylePromptEditor = (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <Label className="text-sm font-semibold text-ink-950">비주얼 스타일</Label>
-        <div className="grid grid-cols-2 gap-2">
-          {(["professional", "creative", "bold-playful", "minimal"] as VisualStyle[]).map((style) => (
-            <OptionCard
-              key={style}
-              active={visualStyle === style}
-              compact
-              description={visualStyleDescriptions[style]}
-              onSelect={() => setVisualStyle(style)}
-              title={visualStyleLabels[style]}
-            />
-          ))}
-        </div>
-      </div>
-      <div className="space-y-2">
-        <Label className="text-sm font-semibold text-ink-950" htmlFor="image-style-prompt">
-          이미지 생성 지시 <span className="font-normal text-ink-950/40">(선택)</span>
-        </Label>
-        <Textarea
-          className="min-h-[96px] text-[15px] leading-7"
-          id="image-style-prompt"
-          onChange={(event) => setStylePrompt(event.target.value)}
-          placeholder="예: Primary #0B1426, Accent #C9A227, Pretendard, flat vector medium, clean editorial mood, frosted card layout, 클립아트·스톡사진·보라그라데이션 금지"
-          rows={3}
-          value={stylePrompt}
-        />
-        <p className="text-[13px] leading-5 text-ink-950/45">
-          hex 색상, 폰트, 이미지 medium(플랫벡터/수채화 등), 무드를 구체적으로 적을수록 ChatGPT 기본 템플릿 느낌을 피할 수 있습니다.
+      {isContentOverLimit ? (
+        <p className="text-[13px] leading-5 text-red-600">
+          원문은 최대 {MAX_SOURCE_CHARS.toLocaleString("ko-KR")}자까지 생성에 사용할 수 있습니다. 여러 파일을 넣었다면 핵심 자료만 남겨 주세요.
         </p>
-      </div>
+      ) : null}
     </div>
   );
 
@@ -178,11 +215,11 @@ export function Step2Content() {
     <div className="space-y-3">
       <SectionLabel>{isDirectText ? "외부에서 가져오기 (선택)" : "Import"}</SectionLabel>
       <div className="rounded-xl border border-hairline bg-white p-4">
-        <p className="text-sm font-semibold text-ink-950">YouTube · 웹 페이지</p>
+        <p className="text-sm font-semibold text-ink-950">YouTube · 웹 페이지 · 자료 파일</p>
         <p className="mt-1 text-[13px] leading-5 text-ink-950/50">
           {isDirectText
-            ? "URL에서 본문을 추출해 위 원문 입력란에 이어 붙입니다."
-            : "자막이나 본문을 추출해 입력란에 이어 붙입니다."}
+            ? "URL이나 로컬 텍스트 자료에서 본문을 추출해 위 원문 입력란에 이어 붙입니다."
+            : "자막, 본문, 회의록 파일을 추출해 입력란에 이어 붙입니다."}
         </p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <Input
@@ -196,7 +233,30 @@ export function Step2Content() {
             {isExtracting ? "추출 중..." : "본문 가져오기"}
           </Button>
         </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            accept=".txt,.md,.markdown,.csv,.tsv,.json,.srt,.vtt,.docx,.pptx,.xlsx,.pdf,text/*,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
+            className="hidden"
+            multiple
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+
+              if (files.length > 0) {
+                void handleSourceFiles(files);
+              }
+
+              event.target.value = "";
+            }}
+            ref={fileInputRef}
+            type="file"
+          />
+          <Button disabled={isExtracting} onClick={() => fileInputRef.current?.click()} size="sm" type="button" variant="secondary">
+            {isExtracting ? "자료 추출 중..." : "자료 파일 가져오기"}
+          </Button>
+          <span className="text-xs text-ink-950/45">TXT, Markdown, CSV, JSON, SRT/VTT, PDF, DOCX, PPTX, XLSX 지원</span>
+        </div>
         {extractError ? <p className="mt-2 text-sm text-red-600">{extractError}</p> : null}
+        {fileImportMessage ? <p className="mt-2 text-sm text-emerald-700">{fileImportMessage}</p> : null}
         {extractPreview ? (
           <div className="mt-3 rounded-lg bg-paper-soft p-3">
             <p className="eyebrow text-ink-950/35">Preview</p>
@@ -209,30 +269,35 @@ export function Step2Content() {
 
   if (isDirectText) {
     return (
-      <div className="mx-auto max-w-3xl space-y-7">
-        <div className="space-y-3">
-          <SectionLabel>Source Text</SectionLabel>
-          <div className="rounded-xl border border-ember-line bg-ember-tint/30 p-4 sm:p-5">
-            {sourceTextEditor}
+      <div className="mx-auto max-w-7xl space-y-8">
+        <div className="grid gap-8 xl:grid-cols-[minmax(0,0.78fr)_minmax(520px,1.22fr)]">
+          <div className="space-y-7">
+            <div className="space-y-3">
+              <SectionLabel>Source Text</SectionLabel>
+              <div className="rounded-xl border border-ember-line bg-ember-tint/30 p-4 sm:p-5">
+                {sourceTextEditor}
+              </div>
+            </div>
+            {importSection}
           </div>
+          <Step3Design />
         </div>
-        <div className="space-y-3">
-          <SectionLabel>Visual Prompt</SectionLabel>
-          {stylePromptEditor}
-        </div>
-        {importSection}
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-7">
-      <div className="space-y-3">
-        <SectionLabel>Guidance</SectionLabel>
-        {stylePromptEditor}
-        {sourceTextEditor}
+    <div className="mx-auto max-w-7xl space-y-8">
+      <div className="grid gap-8 xl:grid-cols-[minmax(0,0.78fr)_minmax(520px,1.22fr)]">
+        <div className="space-y-7">
+          <div className="space-y-3">
+            <SectionLabel>Guidance</SectionLabel>
+            {sourceTextEditor}
+          </div>
+          {importSection}
+        </div>
+        <Step3Design />
       </div>
-      {importSection}
     </div>
   );
 }

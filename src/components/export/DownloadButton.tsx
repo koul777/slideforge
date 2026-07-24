@@ -169,7 +169,7 @@ export function DownloadButton({
             다운로드 준비 중...
           </>
         ) : (
-          "보내기"
+          "내보내기"
         )}
       </Button>
 

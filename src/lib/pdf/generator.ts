@@ -1,9 +1,99 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import fs from "node:fs";
+import path from "node:path";
+
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
 import type { ExportPptxRequest, GeneratedSlide } from "@/types";
 
 const PAGE_WIDTH = 792;
 const PAGE_HEIGHT = 446;
+
+const PDF_FONT_FILES: Partial<Record<ExportPptxRequest["font"], { regular: string; bold?: string }>> = {
+  "Noto Sans KR": {
+    regular: "NotoSansKR-Regular.otf",
+    bold: "NotoSansKR-Bold.otf",
+  },
+  "IBM Plex Sans KR": {
+    regular: "IBMPlexSansKR-Regular.otf",
+    bold: "IBMPlexSansKR-Bold.otf",
+  },
+};
+
+type PdfFontSet = {
+  regular: PDFFont;
+  bold: PDFFont;
+  embeddedKoreanFont: boolean;
+};
+
+function findExistingFile(candidates: string[]) {
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+function getProjectFontCandidates(fileName: string) {
+  return [
+    path.join(process.cwd(), "public", "fonts", fileName),
+    path.join(process.cwd(), "assets", "fonts", fileName),
+  ];
+}
+
+function resolvePdfFontPaths(font: ExportPptxRequest["font"]) {
+  const mapped = PDF_FONT_FILES[font];
+  const regularCandidates = [
+    ...(mapped ? getProjectFontCandidates(mapped.regular) : []),
+    "C:\\Windows\\Fonts\\malgun.ttf",
+  ];
+  const regular = findExistingFile(regularCandidates);
+  const bold = findExistingFile([
+    ...(mapped?.bold ? getProjectFontCandidates(mapped.bold) : []),
+    "C:\\Windows\\Fonts\\malgunbd.ttf",
+    ...(regular ? [regular] : []),
+  ]);
+
+  return { regular, bold };
+}
+
+function hasNonBasicText(value: string) {
+  return /[^\u0000-\u00ff]/.test(value);
+}
+
+function slideHasNonBasicText(slide: GeneratedSlide) {
+  const pieces = [
+    slide.title,
+    slide.subtitle ?? "",
+    slide.notes,
+    ...(slide.sourceRefs ?? []),
+    ...slide.bullets,
+    ...(slide.chart?.labels ?? []),
+    ...(slide.kpiCards ?? []).flatMap((card) => [card.value, card.label, card.description ?? ""]),
+  ];
+
+  return pieces.some(hasNonBasicText);
+}
+
+async function loadPdfFonts(pdf: PDFDocument, font: ExportPptxRequest["font"], slides: GeneratedSlide[]): Promise<PdfFontSet> {
+  const fontPaths = resolvePdfFontPaths(font);
+
+  if (fontPaths.regular) {
+    pdf.registerFontkit(fontkit);
+
+    const regular = await pdf.embedFont(fs.readFileSync(fontPaths.regular), { subset: true });
+    const bold = await pdf.embedFont(fs.readFileSync(fontPaths.bold ?? fontPaths.regular), { subset: true });
+
+    return { regular, bold, embeddedKoreanFont: true };
+  }
+
+  if (slides.some(slideHasNonBasicText)) {
+    throw new Error(
+      "PDF 한글 내보내기에 사용할 한글 폰트를 찾지 못했습니다. public/fonts에 NotoSansKR-Regular.otf를 추가해 주세요.",
+    );
+  }
+
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+
+  return { regular, bold, embeddedKoreanFont: false };
+}
 
 function parseDataUrl(dataUrl: string) {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -65,7 +155,7 @@ function wrapText(text: string, maxChars: number) {
 async function drawSlidePage(
   pdf: PDFDocument,
   slide: GeneratedSlide,
-  fonts: { bold: Awaited<ReturnType<PDFDocument["embedFont"]>>; regular: Awaited<ReturnType<PDFDocument["embedFont"]>> },
+  fonts: Pick<PdfFontSet, "bold" | "regular">,
   options: { includeNotes: boolean; deckTitle: string; deckRenderMode?: ExportPptxRequest["deckRenderMode"] },
 ) {
   const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
@@ -210,7 +300,14 @@ async function drawSlidePage(
     );
   }
 
-  if (options.includeNotes && slide.notes.trim()) {
+  const noteText = [
+    slide.notes.trim(),
+    slide.sourceRefs?.length ? `Source refs: ${slide.sourceRefs.join(" / ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  if (options.includeNotes && noteText) {
     page.drawText("발표자 노트", {
       x: margin,
       y: margin + 36,
@@ -221,7 +318,7 @@ async function drawSlidePage(
 
     let noteY = margin + 22;
 
-    for (const line of wrapText(slide.notes, 90).slice(0, 3)) {
+    for (const line of wrapText(noteText, 90).slice(0, 3)) {
       page.drawText(line, {
         x: margin,
         y: noteY,
@@ -244,8 +341,7 @@ async function drawSlidePage(
 
 export async function generatePdfBuffer(request: ExportPptxRequest) {
   const pdf = await PDFDocument.create();
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const { bold, regular } = await loadPdfFonts(pdf, request.font, request.slides);
 
   for (const slide of request.slides) {
     await drawSlidePage(pdf, slide, { bold, regular }, {

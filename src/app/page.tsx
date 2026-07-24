@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { ProjectFileControls } from "@/components/project/ProjectFileControls";
 import { SlideImageHydrator } from "@/components/project/SlideImageHydrator";
 
 import { Step4Review } from "@/components/wizard/Step4Review";
@@ -16,6 +17,7 @@ import {
   getAIProviderBlockReason,
 } from "@/lib/ai-auth-client";
 import { getApiErrorMessage } from "@/lib/api-error";
+import { MAX_SOURCE_CHARS } from "@/lib/ai-request-validation";
 import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
 import { isWizardReviewStep, normalizeWizardStep, wizardStepLabels, WIZARD_MAX_STEP } from "@/lib/wizard-steps";
 import { persistSlideImages } from "@/lib/slide-image-store";
@@ -131,6 +133,7 @@ export default function HomePage() {
   const isReviewStep = isWizardReviewStep(currentStep);
   const stepCopy = getStepCopy(inputMode, deckRenderMode);
   const currentCopy = stepCopy[currentStep as keyof typeof stepCopy];
+  const isContentWithinLimit = content.length <= MAX_SOURCE_CHARS;
 
   useEffect(() => {
     const normalized = normalizeWizardStep(currentStep);
@@ -165,12 +168,12 @@ export default function HomePage() {
   const canProceed =
     currentStep === 1
       ? inputMode === "direct-text"
-        ? title.trim().length > 0 && content.trim().length > 0
+        ? title.trim().length > 0 && content.trim().length > 0 && isContentWithinLimit
         : title.trim().length > 0
       : currentStep === 2
         ? inputMode === "direct-text"
-          ? content.trim().length > 0
-          : true
+          ? content.trim().length > 0 && isContentWithinLimit
+          : isContentWithinLimit
         : true;
 
   const handleGenerateOutline = async () => {
@@ -196,6 +199,8 @@ export default function HomePage() {
           tone,
           slideCount,
           content,
+          theme,
+          font,
           deckFormat,
           visualStyle,
           deckRenderMode,
@@ -457,7 +462,7 @@ export default function HomePage() {
             </svg>
           </div>
           <div>
-            <p className="text-[15px] font-bold tracking-tight">SlideForge</p>
+            <p className="text-[15px] font-bold tracking-normal">SlideForge</p>
             <p className="eyebrow mt-0.5 text-white/30">AI Deck Studio</p>
           </div>
         </div>
@@ -525,9 +530,12 @@ export default function HomePage() {
         style={{ fontFamily: fontFamilyMap[font] }}
       >
         <header className="flex-none border-b border-hairline px-5 pb-5 pt-6 sm:px-8">
-          <p className="eyebrow text-ember">{currentCopy?.eyebrow ?? ""}</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="eyebrow text-ember">{currentCopy?.eyebrow ?? ""}</p>
+            <ProjectFileControls title={title || "SlideForge"} />
+          </div>
           <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
-            <h1 className="text-balance text-2xl font-bold tracking-tight text-ink-950 sm:text-[1.75rem]">
+            <h1 className="text-balance text-2xl font-bold tracking-normal text-ink-950 sm:text-[1.75rem]">
               {currentCopy?.title ?? ""}
             </h1>
             <p className="max-w-xl text-sm leading-6 text-ink-950/55">{currentCopy?.description ?? ""}</p>

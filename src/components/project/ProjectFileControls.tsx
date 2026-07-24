@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { buildProjectFile, downloadProjectJson, parseProjectFile } from "@/lib/project-file";
+import { clearAllSlideImages } from "@/lib/slide-image-store";
 import { useSlideStore } from "@/store/useSlideStore";
 
 interface ProjectFileControlsProps {
@@ -16,6 +17,27 @@ export function ProjectFileControls({ title }: ProjectFileControlsProps) {
   const [includeImages, setIncludeImages] = useState(false);
 
   const store = useSlideStore();
+  const hasProjectData =
+    store.title.trim().length > 0 ||
+    store.purpose.trim().length > 0 ||
+    store.content.trim().length > 0 ||
+    store.stylePrompt.trim().length > 0 ||
+    store.outline.length > 0 ||
+    store.slides.length > 0;
+
+  const handleNewProject = () => {
+    if (
+      hasProjectData &&
+      !window.confirm("현재 작업을 새 PPT로 바꿀까요? 저장하지 않은 내용은 사라집니다.")
+    ) {
+      return;
+    }
+
+    store.reset();
+    void clearAllSlideImages();
+    setIncludeImages(false);
+    setMessage("새 PPT를 시작했습니다.");
+  };
 
   const handleSave = () => {
     const project = buildProjectFile(
@@ -84,10 +106,13 @@ export function ProjectFileControls({ title }: ProjectFileControlsProps) {
         />
         이미지 포함 저장
       </label>
-      <Button onClick={handleSave} size="sm" variant="ghost">
+      <Button disabled={store.isGenerating} onClick={handleNewProject} size="sm" variant="secondary">
+        새 PPT
+      </Button>
+      <Button disabled={store.isGenerating} onClick={handleSave} size="sm" variant="ghost">
         프로젝트 저장
       </Button>
-      <Button onClick={handleLoadClick} size="sm" variant="ghost">
+      <Button disabled={store.isGenerating} onClick={handleLoadClick} size="sm" variant="ghost">
         불러오기
       </Button>
       <input

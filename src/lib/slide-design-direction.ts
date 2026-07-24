@@ -21,7 +21,7 @@ Color (light/dark) and layout (grid, split, hero) vary by content — but cleanl
 8. **Restraint** — no clip art, stock handshakes, neon gradients, decorative clutter, watermarks
 9. **Color** — use **2~3 saturated accent hex colors** (blue, green, gold, teal, coral) on cards, icons, headers, borders. FORBIDDEN: washed-out **achromatic / grayscale-only** slides unless user explicitly chose minimal style
 
-**DENSITY (equally important):** ChatGPT reference slides pack substantial Korean text — title + intro + 4~8 card items (each with title + 1~2 lines) + optional footer rows. Achieve density via **smaller body type in structured cards**, NOT via leaving the slide empty. FORBIDDEN: 1~3 giant headline words on an otherwise blank slide.
+**READABILITY (equally important):** Korean text must remain readable in a slide preview — title + intro + 3~6 card items, each with a clear title and 2~3 wrapped body lines. Achieve density with better grouping and fewer cards when needed, NOT tiny captions. FORBIDDEN: one tiny sentence at the top of a large empty card.
 `.trim();
 
 /** GPT 텍스트 단계 — designSystem / imagePrompt 작성용 (영문) */
@@ -52,10 +52,10 @@ DESIGN:
 
 Render this Korean text exactly:
 - Include **substantive content** — title, subtitle/intro, and **all bullets** from JSON, placed in layout zones (HEADER, INTRO, CARD 1…N, FOOTER rows)
-- Feature/list slides: up to **8 cards**, each with **title (≤18 chars) + body (1~2 lines, ≤80 chars)** — render full meaning, do not omit bullets
-- Typography scale in DESIGN block: headline ~32–40pt feel, card title ~16–18pt, card body ~12–15pt — body text stays readable but NOT oversized display type
+- Feature/list slides: usually **3~6 cards**, each with **title (≤18 chars) + body (2~3 wrapped lines, ≤70 chars)** — render full meaning, do not omit bullets
+- Typography scale in DESIGN block: headline ~34–44pt feel, card title ~22–26pt, card body ~22–26pt — body text must be readable in the preview
 - Copy spelling verbatim in 「」 — no paraphrase
-- If text is long, use **smaller font + more cards/columns** — never drop content to show only a giant title
+- If text is long, split it across fewer/larger cards or move detail to notes — never solve layout by making card text tiny
 `.trim();
 
 /** OpenAI §4.10 — productivity / slide image constraints */
@@ -63,19 +63,30 @@ export const OPENAI_SLIDE_ARTIFACT_RULES = [
   "Deliverable: one finished 16:9 landscape presentation slide image with all text rendered inside.",
   "Must meet cleanliness floor: aligned grid, clear hierarchy, generous padding, legible Korean, no overlap or crop.",
   "Layout follows slide content; include real text structured by zones (header, cards, body, footer as needed).",
-  "quality=high when slide has small text, multiple cards, or chart labels.",
+  "quality=high for Korean text, multiple cards, or chart labels; never use microscopic text.",
   "Constraints: no watermark, no extra text beyond spec, no logos/trademarks unless specified.",
+].join("\n");
+
+export const IMAGE_TEXT_READABILITY_OVERRIDE = [
+  "[READABILITY OVERRIDE — supersedes any earlier small-font/density instruction]",
+  "Card body text must look like 22-26pt on a 16:9 slide, readable in a web preview.",
+  "Never render a card as a huge empty box with one tiny sentence at the top.",
+  "Each card body should occupy the central reading area with 2-3 wrapped Korean lines and strong contrast.",
+  "If there is too much text, use fewer/larger cards and concise line wrapping; do not shrink below readable size.",
 ].join("\n");
 
 /** 이미지 모델에 항상 덧붙이는 품질 푸터 */
 export const IMAGE_RENDER_QUALITY_FOOTER = [
-  "[RENDER QUALITY — clean + dense]",
+  "[RENDER QUALITY: production-grade clean + readable]",
   OPENAI_SLIDE_ARTIFACT_RULES,
-  "Density: render full slide content (title + intro + all bullet/card text). Use small-medium body type in cards — NOT giant headline-only slides.",
-  "Canvas: full 16:9, 7% safe margins. No cropped, overlapping, or duplicated text.",
-  "Korean: Pretendard/Noto Sans, verbatim copy, correct spelling. quality=high.",
-  "Color: vivid accent palette on cards and icons — not grayscale-only.",
-  "Avoid: clip art, stock photos, empty slides with 2-3 oversized words, monochrome washed-out design.",
+  "Readability: title + intro + ALL bullets/cards must be placed with card body 22-26pt feel. Keep details concise rather than tiny.",
+  "Forbid: 1~3-word title-only slides, giant headline blocks, unused whitespace over half the canvas, missing cards, or tiny one-line card text.",
+  "Canvas: render full 16:9 with 7% safe margins. No crop, no overlap, no duplicate sentences, no truncated lines.",
+  "Typography: Pretendard/Noto Sans style stack, good contrast, Korean legibility first, balanced hierarchy from title to card body.",
+  "Color: use vivid accent palette. Cards, headers, icons, and chart marks should use blue/green/gold/teal/coral accents.",
+  "Avoid: clip art, stock people handshakes, random photo dumps, noisy decorations, monochrome-only themes.",
+  "Fallback rule for short decks: every slide must still contain at least 3 information zones (header + body + one supporting row/notes).",
+  IMAGE_TEXT_READABILITY_OVERRIDE,
 ].join("\n");
 
 const THEME_DESIGN_HINTS: Record<ThemeId, string> = {
@@ -130,7 +141,7 @@ export function getSlideLayoutPattern(
       "LAYOUT PATTERN: Section divider — oversized chapter number + title, single line, accent band.",
     ],
     content: [
-      "LAYOUT PATTERN: Feature grid — 2×3 or 3×2 numbered cards; each card: icon + title + 2 body lines; render ALL bullet text.",
+      "LAYOUT PATTERN: Feature grid — 2×2, 1×3, or 2×3 numbered cards; each card: icon + title + 2-3 large body lines; render ALL bullet text readably.",
       "LAYOUT PATTERN: Two-column structured text — frosted cards, thin icons, generous padding.",
       "LAYOUT PATTERN: Icon row grid — 2×3 cells, one bullet per cell with matching flat icon.",
     ],
@@ -170,8 +181,12 @@ export function buildThemeDesignHint(theme: ThemeId, visualStyle: VisualStyle, s
 export function appendImageQualityFooter(prompt: string) {
   const trimmed = prompt.trim();
 
-  if (trimmed.includes("[RENDER QUALITY")) {
+  if (trimmed.includes("[READABILITY OVERRIDE")) {
     return trimmed;
+  }
+
+  if (trimmed.includes("[RENDER QUALITY")) {
+    return `${trimmed}\n\n${IMAGE_TEXT_READABILITY_OVERRIDE}`;
   }
 
   return `${trimmed}\n\n${IMAGE_RENDER_QUALITY_FOOTER}`;

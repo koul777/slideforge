@@ -11,7 +11,12 @@ import { OptionCard, SectionLabel } from "@/components/wizard/OptionCard";
 import { cn } from "@/lib/utils";
 import { BUILTIN_BRAND_PRESETS, parseUploadedBrandPreset, type BrandPreset } from "@/lib/brand-presets";
 import { loadBrandLibrary, removeBrandFromLibrary, saveBrandToLibrary } from "@/lib/brand-library-store";
-import { deckTemplates, getTemplatesForRenderMode, imageDeckTemplates } from "@/lib/deck-templates";
+import {
+  deckTemplates,
+  getTemplatesForRenderMode,
+  imageDeckTemplates,
+  type DeckTemplate,
+} from "@/lib/deck-templates";
 import { useSlideStore } from "@/store/useSlideStore";
 import {
   deckRenderModeLabels,
@@ -119,6 +124,139 @@ function ThemeChooserCard({
         </span>
       </div>
     </button>
+  );
+}
+
+function TemplateChooserCard({
+  template,
+  active,
+  onSelect,
+}: {
+  template: DeckTemplate;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      className={cn(
+        "rounded-xl border p-3 text-left transition-all",
+        active
+          ? "border-ember bg-ember-tint shadow-[0_0_0_1px_#F4581C]"
+          : "border-hairline bg-white hover:border-ink-950/25",
+      )}
+      onClick={onSelect}
+      type="button"
+    >
+      <div className="grid gap-2">
+        <TemplatePreviewTile template={template} variant="hero" />
+        <div className="grid grid-cols-2 gap-2">
+          <TemplatePreviewTile template={template} variant="cards" />
+          <TemplatePreviewTile template={template} variant="kpi" />
+        </div>
+      </div>
+      <div className="mt-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-ink-950">{template.name}</p>
+          <p className="mt-1 text-xs leading-5 text-ink-950/50">{template.description}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {[template.deckFormat, template.visualStyle, `${template.suggestedSlideCount}장`].map((item) => (
+              <span
+                className="rounded-full bg-paper-soft px-2 py-0.5 text-[10px] font-semibold text-ink-950/55"
+                key={item}
+              >
+                {item}
+              </span>
+            ))}
+          </div>
+        </div>
+        <span
+          className={cn(
+            "mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded-full border transition",
+            active ? "border-ember bg-ember" : "border-ink-950/20 bg-white",
+          )}
+        >
+          {active ? (
+            <svg fill="none" height="9" viewBox="0 0 24 24" width="9">
+              <path d="M5 12.5 10 17.5 19 7" stroke="#fff" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.4" />
+            </svg>
+          ) : null}
+        </span>
+      </div>
+    </button>
+  );
+}
+
+function TemplatePreviewTile({
+  template,
+  variant,
+}: {
+  template: DeckTemplate;
+  variant: "hero" | "cards" | "kpi";
+}) {
+  const option = themeOptions.find((item) => item.id === template.theme) ?? themeOptions[1];
+  const dark = ["modern-dark", "corporate-navy", "gradient-blue", "nature-green"].includes(template.theme);
+  const panelClass = dark ? "bg-white/90" : "bg-white/80";
+  const lineClass = dark ? "bg-white/55" : "bg-slate-900/18";
+  const titleClass = dark ? "text-white" : "text-slate-950";
+  const bodyClass = dark ? "text-white/70" : "text-slate-500";
+
+  if (variant === "cards") {
+    return (
+      <div className={cn("aspect-[16/9] overflow-hidden rounded-lg border border-black/5 p-2", option.surfaceClass)}>
+        <div className="grid h-full grid-cols-2 gap-1.5">
+          {[0, 1, 2, 3].map((item) => (
+            <div className={cn("rounded-md p-1.5 shadow-sm", panelClass)} key={item}>
+              <div className={cn("h-1.5 w-5 rounded-full", item % 2 ? "bg-cyan-400" : "bg-blue-500")} />
+              <div className="mt-1.5 h-1.5 rounded-full bg-slate-900/55" />
+              <div className="mt-1 h-1 rounded-full bg-slate-900/18" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === "kpi") {
+    return (
+      <div className={cn("aspect-[16/9] overflow-hidden rounded-lg border border-black/5 p-2", option.surfaceClass)}>
+        <div className="grid h-full grid-cols-3 gap-1.5">
+          {["3x", "92", "1"].map((item, index) => (
+            <div className={cn("flex flex-col justify-between rounded-md p-1.5 shadow-sm", panelClass)} key={item}>
+              <span className={cn("text-[10px] font-black leading-none", index === 1 ? "text-cyan-500" : "text-blue-600")}>
+                {item}
+              </span>
+              <span className="h-1 rounded-full bg-slate-900/18" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn("relative aspect-[16/9] overflow-hidden rounded-lg border border-black/5 p-3", option.surfaceClass)}>
+      <div className="absolute right-3 top-3 grid h-10 w-10 grid-cols-2 gap-1 opacity-80">
+        <span className="rounded-sm bg-white/80" />
+        <span className="rounded-sm bg-cyan-300" />
+        <span className="rounded-sm bg-blue-500" />
+        <span className="rounded-sm bg-white/55" />
+      </div>
+      <p className={cn("max-w-[74%] truncate text-[10px] font-black leading-none", titleClass)}>
+        {template.name}
+      </p>
+      <div className="mt-2 space-y-1">
+        <div className={cn("h-1.5 w-[70%] rounded-full", lineClass)} />
+        <div className={cn("h-1.5 w-[48%] rounded-full", lineClass)} />
+      </div>
+      <div className="absolute bottom-2 left-3 right-3 grid grid-cols-3 gap-1.5">
+        {[0, 1, 2].map((item) => (
+          <div className={cn("h-5 rounded-md", panelClass)} key={item} />
+        ))}
+      </div>
+      <span className={cn("absolute bottom-8 left-3 text-[7px] font-bold uppercase tracking-normal", bodyClass)}>
+        {template.deckFormat}
+      </span>
+    </div>
   );
 }
 
@@ -369,33 +507,52 @@ export function Step3Design() {
   return (
     <div className="mx-auto max-w-5xl space-y-8">
       <div className="space-y-3">
-        <SectionLabel>Presets</SectionLabel>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        <SectionLabel>Design Systems</SectionLabel>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {activeTemplates.map((template) => {
             const active =
               template.theme === theme &&
               template.tone === tone &&
               template.deckFormat === deckFormat &&
               template.visualStyle === visualStyle &&
-              template.deckRenderMode === deckRenderMode;
+              template.deckRenderMode === deckRenderMode &&
+              template.stylePrompt === stylePrompt;
 
             return (
-              <OptionCard
+              <TemplateChooserCard
                 key={template.id}
                 active={active}
-                compact
-                description={`${template.description} · ${template.suggestedSlideCount}장`}
                 onSelect={() => applyTemplate(template.id)}
-                title={template.name}
+                template={template}
               />
             );
           })}
         </div>
         <p className="text-[13px] leading-5 text-ink-950/45">
           {isImageDeck
-            ? `${deckRenderModeLabels["image-deck"]} — 프리셋은 비주얼 프롬프트와 장수를 세팅합니다. 슬라이드마다 ChatGPT 이미지가 생성됩니다.`
-            : "네이티브 텍스트·차트 편집에 맞춘 프리셋입니다."}
+            ? `${deckRenderModeLabels["image-deck"]} — 선택한 디자인 시스템이 모든 이미지 프롬프트의 색상, 간격, 카드 구조, 타이포 스케일을 고정합니다.`
+            : "선택한 디자인 시스템이 outline, 슬라이드 문장, PPTX 카드·차트 구성 지시에 함께 반영됩니다."}
         </p>
+      </div>
+
+      <div className="space-y-3">
+        <SectionLabel>Design Lock</SectionLabel>
+        <div className="rounded-xl border border-hairline bg-white p-4">
+          <Label className="text-sm font-semibold text-ink-950" htmlFor="global-design-prompt">
+            덱 전체 디자인 지시
+          </Label>
+          <p className="mt-1 text-[13px] leading-5 text-ink-950/50">
+            선택한 디자인 시스템의 색상, 카드 구조, 차트 문법, 타이포 스케일입니다. 이 내용이 아웃라인·슬라이드 생성·이미지 프롬프트에 같이 전달됩니다.
+          </p>
+          <Textarea
+            className="mt-3 min-h-[132px] text-[15px] leading-7"
+            id="global-design-prompt"
+            onChange={(event) => setStylePrompt(event.target.value)}
+            placeholder="예: white canvas, cobalt accent, 2x2 insight cards, native charts, big action title, readable Korean body"
+            rows={5}
+            value={stylePrompt}
+          />
+        </div>
       </div>
 
       {isImageDeck ? (
@@ -413,27 +570,6 @@ export function Step3Design() {
                   title={visualStyleLabels[style]}
                 />
               ))}
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <SectionLabel>Design Prompt</SectionLabel>
-            <div className="rounded-xl border border-hairline bg-white p-4">
-              <Label className="text-sm font-semibold text-ink-950" htmlFor="global-design-prompt">
-                덱 전체 비주얼 지시
-              </Label>
-              <p className="mt-1 text-[13px] leading-5 text-ink-950/50">
-                모든 슬라이드 이미지 프롬프트에 공통으로 반영됩니다. 색감, 분위기, 텍스트 밀도, 일러스트
-                스타일 등을 자유롭게 적어 주세요.
-              </p>
-              <Textarea
-                className="mt-3 min-h-[120px] text-[15px] leading-7"
-                id="global-design-prompt"
-                onChange={(event) => setStylePrompt(event.target.value)}
-                placeholder="예: 네이비·골드 톤, 키노트급 여백, 슬라이드당 헤드라인 1개 + bullet 2~3개, 선명한 한국어 타이포, 3D 일러스트 메타포"
-                rows={5}
-                value={stylePrompt}
-              />
             </div>
           </div>
 

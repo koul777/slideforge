@@ -65,7 +65,11 @@ export function isSafeSlideInput(value: unknown): value is GeneratedSlide {
 
   if (
     (value.subtitle !== undefined && !isBoundedString(value.subtitle, 2000)) ||
+    (value.sourceRefs !== undefined && !isBoundedStringArray(value.sourceRefs, 12, 1000)) ||
     (value.imagePrompt !== undefined && !isBoundedString(value.imagePrompt, 30_000)) ||
+    (value.imageData !== undefined &&
+      (!isBoundedString(value.imageData, 12_000_000) ||
+        !value.imageData.startsWith("data:image/"))) ||
     (value.textOverlayMode !== undefined && typeof value.textOverlayMode !== "boolean")
   ) {
     return false;
@@ -134,6 +138,7 @@ export function slideForPrompt(slide: GeneratedSlide) {
     subtitle: slide.subtitle,
     bullets: slide.bullets,
     notes: slide.notes,
+    sourceRefs: slide.sourceRefs,
     imagePrompt: slide.imagePrompt,
     chart: slide.chart,
     kpiCards: slide.kpiCards,

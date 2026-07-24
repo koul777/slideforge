@@ -12,13 +12,25 @@ interface RegenerateSlideOptions {
   theme?: ThemeId;
   deckFormat?: DeckFormat;
   deckRenderMode?: DeckRenderMode;
+  stylePrompt?: string;
+  content?: string;
+}
+
+function stripImageData(slide: GeneratedSlide): GeneratedSlide {
+  return {
+    ...slide,
+    imageData: undefined,
+  };
 }
 
 export async function regenerateSlideWithImages(options: RegenerateSlideOptions): Promise<GeneratedSlide> {
   const textResponse = await fetch("/api/regenerate-slide", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(options),
+    body: JSON.stringify({
+      ...options,
+      slide: stripImageData(options.slide),
+    }),
   });
 
   const textData = (await textResponse.json()) as { slide?: GeneratedSlide; error?: string };

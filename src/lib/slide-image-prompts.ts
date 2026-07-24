@@ -48,7 +48,7 @@ function getLayoutHint(type: SlideType, slideNumber: number, slide?: GeneratedSl
   const typeNotes: Partial<Record<SlideType, string>> = {
     title: "Premium keynote opener — Apple WWDC / Stripe launch quality.",
     section: "Magazine editorial chapter page — dramatic transition.",
-    content: "Dense readable text in numbered card grid — small body type, full bullet content.",
+    content: "Readable Korean text in numbered card grid — large card body, wrapped lines, no tiny captions.",
     chart: "YC Series A data slide — custom infographic, believable labeled data.",
     kpi: "Executive dashboard UI — polished metric cards.",
   };
@@ -69,19 +69,22 @@ function buildThemeDirectionBlock(context: BuildPromptContext) {
 
 function formatBulletAsCardLines(bullet: string, index: number): string[] {
   const trimmed = bullet.trim();
-  const splitAt = [trimmed.indexOf(":"), trimmed.indexOf("："), trimmed.indexOf("—")]
-    .filter((pos) => pos > 0 && pos <= 28)
-    .sort((a, b) => a - b)[0];
+  const fallback = trimmed.slice(0, 110).trim();
+  const titleDelimiter = trimmed.indexOf(":");
 
-  if (splitAt !== undefined) {
-    const delimiter = trimmed[splitAt];
+  if (titleDelimiter > 0 && titleDelimiter <= 28) {
+    const title = trimmed.slice(0, titleDelimiter).trim() || `Item ${index + 1}`;
+    const body = trimmed.slice(titleDelimiter + 1).trim() || "-";
     return [
-      `CARD ${index + 1} TITLE: 「${trimmed.slice(0, splitAt).trim()}」`,
-      `CARD ${index + 1} BODY: 「${trimmed.slice(splitAt + delimiter.length).trim()}」`,
+      `CARD ${index + 1} TITLE: ${title}`,
+      `CARD ${index + 1} BODY: ${body}`,
     ];
   }
 
-  return [`CARD ${index + 1}: 「${trimmed}」`];
+  return [
+    `CARD ${index + 1} TITLE: ${fallback.slice(0, 20) || `Item ${index + 1}`}`,
+    `CARD ${index + 1} BODY: ${fallback}`,
+  ];
 }
 
 /** GPT 프롬프트가 없을 때 슬라이드 데이터로 조립하는 폴백 브리프 */
@@ -138,10 +141,11 @@ function buildFallbackBrief(slide: GeneratedSlide, context: BuildPromptContext) 
       : "";
 
   return [
-    "ARTIFACT SPEC: One finished 16:9 slide. Render ALL text below — clean card grid, dense but readable.",
+    "ARTIFACT SPEC: One finished 16:9 slide. Render ALL lines below. Structured, readable card layout is mandatory.",
     OPENAI_SLIDE_ARTIFACT_RULES,
     "",
-    "TYPOGRAPHY: headline 32-40pt feel, card title 16-18pt, card body 12-15pt — NOT giant display type on empty slide.",
+    "TYPOGRAPHY: headline 34-44pt feel, card title 22-26pt, card body 22-26pt. Card body must be readable in preview, never tiny.",
+    "CARD TEXT PLACEMENT: put each card body in the central reading area with 2-3 wrapped Korean lines; do not place one tiny line at the top of a large empty card.",
     "",
     slidePosition,
     getLayoutHint(slide.type, slide.slideNumber, slide),

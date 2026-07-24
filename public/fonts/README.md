@@ -1,12 +1,21 @@
-# 폰트 임베딩 (선택)
+# Font Embedding
 
-PPTX 내보내기 시 `embedFonts` 옵션이 켜져 있으면 아래 파일이 있을 때 pptxgenjs `registerFont`로 임베딩됩니다.
+This folder is optional. Add Korean font files here when you want exports to
+embed a specific font instead of relying on the local system fallback.
 
-| 파일명 | FontOption |
-|--------|------------|
-| `NotoSansKR-Regular.otf` | Noto Sans KR |
-| `IBMPlexSansKR-Regular.otf` | IBM Plex Sans KR |
+| File name | Used for |
+| --- | --- |
+| `NotoSansKR-Regular.otf` | PPTX/PDF regular text for `Noto Sans KR` |
+| `NotoSansKR-Bold.otf` | PDF bold text for `Noto Sans KR` |
+| `IBMPlexSansKR-Regular.otf` | PPTX/PDF regular text for `IBM Plex Sans KR` |
+| `IBMPlexSansKR-Bold.otf` | PDF bold text for `IBM Plex Sans KR` |
 
-파일이 없으면 시스템 폰트 이름만 지정됩니다 (Pretendard는 웹 전용).
+Notes:
 
-Google Fonts 등에서 OTF/TTF를 받아 이 폴더에 넣으세요.
+- PPTX export embeds supported fonts when the export option is enabled.
+- PDF export uses the font files above when present. On Windows, it falls back
+  to `C:\Windows\Fonts\malgun.ttf` and `malgunbd.ttf` for Korean text.
+- If no Korean-capable font is available, PDF export rejects Korean text with a
+  clear error instead of creating a broken PDF.
+- Font files are not committed by default. Download OTF/TTF files from an
+  appropriately licensed source and place them in this folder.

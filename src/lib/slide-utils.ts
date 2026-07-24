@@ -7,6 +7,8 @@ interface NormalizeOptions {
   content: string;
   /** AI 이미지 덱: 주제 힌트만, bullet 자동 채우기 안 함 */
   blueprintOnly?: boolean;
+  /** 단일 슬라이드 재생성: 첫 장 title/마지막 summary 강제 규칙을 적용하지 않음 */
+  singleSlide?: boolean;
 }
 
 function createSlideId() {
@@ -23,6 +25,22 @@ function normalizeText(value: unknown, fallback = "") {
 
 function stripLeadingMarker(value: string) {
   return value.replace(/^[-*•·▪︎▶▷\d\s.)]+/, "").trim();
+}
+
+const SLIDE_TYPES: SlideType[] = [
+  "title",
+  "content",
+  "section",
+  "comparison",
+  "summary",
+  "image_content",
+  "chart",
+  "kpi",
+];
+
+function normalizeSlideType(value: unknown, fallback: SlideType) {
+  const normalized = normalizeText(value);
+  return SLIDE_TYPES.includes(normalized as SlideType) ? (normalized as SlideType) : fallback;
 }
 
 function normalizeBullets(value: unknown, fallbackPool: string[]) {
@@ -96,6 +114,21 @@ function normalizeImagePrompt(slide: AISlide | GeneratedSlide) {
   return undefined;
 }
 
+function normalizeSourceRefs(slide: AISlide | GeneratedSlide) {
+  const sourceRefs = "sourceRefs" in slide ? slide.sourceRefs : undefined;
+
+  if (!Array.isArray(sourceRefs)) {
+    return undefined;
+  }
+
+  const normalized = sourceRefs
+    .map((item) => normalizeText(item))
+    .filter(Boolean)
+    .slice(0, 8);
+
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function createBulletPool(title: string, content: string, purpose: string) {
   const source = [content, purpose, title].filter(Boolean).join("\n");
   const pool = source
@@ -160,12 +193,13 @@ function createFallbackSlide(
 function getMaxBulletCount(type: SlideType) {
   switch (type) {
     case "comparison":
-      return 10;
+      return 8;
     case "summary":
-      return 10;
+      return 5;
     case "content":
+      return 6;
     case "image_content":
-      return 12;
+      return 5;
     case "chart":
     case "kpi":
       return 0;
@@ -194,7 +228,7 @@ function splitDenseSlides(slides: GeneratedSlide[]) {
       return [slide];
     }
 
-    const longBulletExists = slide.bullets.some((bullet) => bullet.length > 120);
+    const longBulletExists = slide.bullets.some((bullet) => bullet.length > 105);
     const chunkSize = longBulletExists ? Math.min(6, maxBullets) : maxBullets;
     const chunks = chunkArray(slide.bullets, chunkSize);
 
@@ -217,19 +251,20 @@ export function normalizeGeneratedSlides(
   options: NormalizeOptions,
 ): GeneratedSlide[] {
   const bulletPool = createBulletPool(options.title, options.content, options.purpose);
-  const targetCount = Math.max(2, options.slideCount);
+  const targetCount = options.singleSlide ? 1 : Math.max(2, options.slideCount);
   const sourceSlides = Array.isArray(slides) ? slides : [];
 
   const sanitizedBase = sourceSlides
-    .filter((slide): slide is AISlide | GeneratedSlide => Boolean(slide && typeof slide === "object"))
+    .filter((slide): slide is AISlide | GeneratedSlide => Boolean(slide && typeof slide === "object" && !Array.isArray(slide)))
     .map((slide, index) => {
       const fallback = createFallbackSlide(index, targetCount, options.title, options.purpose, bulletPool);
-      const type = normalizeText(slide.type, fallback.type) as SlideType;
+      const type = normalizeSlideType(slide.type, fallback.type);
       const bullets = options.blueprintOnly
         ? normalizeBullets(slide.bullets, [])
         : normalizeBullets(slide.bullets, fallback.bullets);
 
       const imagePrompt = normalizeImagePrompt(slide);
+      const sourceRefs = normalizeSourceRefs(slide);
       const chart = normalizeChart(slide);
       const kpiCards = normalizeKpiCards(slide);
 
@@ -241,6 +276,7 @@ export function normalizeGeneratedSlides(
         subtitle: normalizeText(slide.subtitle, fallback.subtitle),
         bullets,
         notes: normalizeText(slide.notes, fallback.notes),
+        ...(sourceRefs ? { sourceRefs } : {}),
         ...(imagePrompt ? { imagePrompt } : {}),
         ...("imageData" in slide && slide.imageData ? { imageData: slide.imageData } : {}),
         ...(chart ? { chart } : {}),
@@ -269,8 +305,8 @@ export function normalizeGeneratedSlides(
   }
 
   return sanitized.map((slide, index) => {
-    const isFirst = index === 0;
-    const isLast = index === sanitized.length - 1;
+    const isFirst = !options.singleSlide && index === 0;
+    const isLast = !options.singleSlide && index === sanitized.length - 1;
     const fallback = createFallbackSlide(index, targetCount, options.title, options.purpose, bulletPool);
     const normalizedType = isFirst
       ? "title"

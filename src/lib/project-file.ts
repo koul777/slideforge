@@ -1,4 +1,21 @@
-import type { GeneratedSlide, SlideWizardData } from "@/types";
+import { normalizeWizardStep } from "@/lib/wizard-steps";
+import type {
+  AIProvider,
+  ChartSpec,
+  DeckFormat,
+  DeckRenderMode,
+  FontOption,
+  GeneratedSlide,
+  GenerationMode,
+  InputMode,
+  KpiCard,
+  OutlineSlide,
+  SlideType,
+  SlideWizardData,
+  ThemeId,
+  Tone,
+  VisualStyle,
+} from "@/types";
 
 export const PROJECT_FILE_VERSION = 1 as const;
 
@@ -9,6 +26,8 @@ export interface SlideForgeProjectFile {
   includeImages: boolean;
   data: Pick<
     SlideWizardData,
+    | "currentStep"
+    | "aiProvider"
     | "inputMode"
     | "title"
     | "purpose"
@@ -31,6 +50,131 @@ export interface SlideForgeProjectFile {
   >;
 }
 
+const DEFAULT_PROJECT_DATA: SlideForgeProjectFile["data"] = {
+  currentStep: 1,
+  aiProvider: "codex",
+  inputMode: "ai-generate",
+  title: "",
+  purpose: "",
+  tone: "business",
+  slideCount: 10,
+  content: "",
+  sourceUrl: "",
+  theme: "clean-white",
+  brandPresetId: null,
+  font: "Pretendard",
+  deckFormat: "presenter",
+  visualStyle: "professional",
+  generationMode: "guide",
+  deckRenderMode: "editable",
+  stylePrompt: "",
+  outline: [],
+  outlineApproved: false,
+  slides: [],
+  selectedSlideIndex: 0,
+};
+
+const SLIDE_TYPES: SlideType[] = [
+  "title",
+  "content",
+  "section",
+  "comparison",
+  "summary",
+  "image_content",
+  "chart",
+  "kpi",
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function asString(value: unknown, fallback = "") {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asBoolean(value: unknown, fallback = false) {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function asNumber(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function asOneOf<T extends string>(value: unknown, choices: readonly T[], fallback: T): T {
+  return typeof value === "string" && choices.includes(value as T) ? (value as T) : fallback;
+}
+
+function sanitizeSlideCount(value: unknown) {
+  return Math.min(30, Math.max(2, Math.round(asNumber(value, DEFAULT_PROJECT_DATA.slideCount))));
+}
+
+function sanitizeStringArray(value: unknown, limit = 16, maxChars = 2000) {
+  return Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim().slice(0, maxChars))
+        .filter(Boolean)
+        .slice(0, limit)
+    : [];
+}
+
+function sanitizeChart(value: unknown): ChartSpec | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const labels = sanitizeStringArray(value.labels, 12, 500);
+  const values = Array.isArray(value.values)
+    ? value.values.filter((item): item is number => typeof item === "number" && Number.isFinite(item)).slice(0, labels.length)
+    : [];
+
+  if (labels.length < 2 || values.length < 2) {
+    return undefined;
+  }
+
+  return {
+    chartType: asOneOf(value.chartType, ["bar", "line", "pie", "doughnut"] as const, "bar"),
+    labels: labels.slice(0, values.length),
+    values,
+    unit: typeof value.unit === "string" ? value.unit : undefined,
+  };
+}
+
+function sanitizeKpiCards(value: unknown): KpiCard[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const cards = value
+    .filter(isRecord)
+    .map((card) => ({
+      value: asString(card.value).trim(),
+      label: asString(card.label).trim(),
+      description: asString(card.description).trim() || undefined,
+    }))
+    .filter((card) => card.value && card.label)
+    .slice(0, 6);
+
+  return cards.length > 0 ? cards : undefined;
+}
+
+function sanitizeOutline(value: unknown): OutlineSlide[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter(isRecord)
+    .map((item, index) => ({
+      slideNumber: index + 1,
+      type: asOneOf(item.type, SLIDE_TYPES, "content"),
+      title: (asString(item.title, `슬라이드 ${index + 1}`).trim() || `슬라이드 ${index + 1}`).slice(0, 500),
+      summary: asString(item.summary).trim().slice(0, 4000),
+    }))
+    .slice(0, 30);
+}
+
 export function buildProjectFile(
   state: SlideWizardData,
   options?: { includeImages?: boolean },
@@ -43,6 +187,8 @@ export function buildProjectFile(
     savedAt: new Date().toISOString(),
     includeImages,
     data: {
+      currentStep: state.currentStep,
+      aiProvider: state.aiProvider,
       inputMode: state.inputMode,
       title: state.title,
       purpose: state.purpose,
@@ -70,21 +216,65 @@ export function buildProjectFile(
 }
 
 export function parseProjectFile(json: unknown): SlideForgeProjectFile {
-  if (!json || typeof json !== "object") {
+  if (!isRecord(json)) {
     throw new Error("프로젝트 파일 형식이 올바르지 않습니다.");
   }
 
-  const file = json as SlideForgeProjectFile;
+  const file = json as unknown as SlideForgeProjectFile;
 
   if (file.app !== "SlideForge" || file.version !== PROJECT_FILE_VERSION) {
     throw new Error("SlideForge 프로젝트 파일이 아닙니다.");
   }
 
-  if (!file.data || !Array.isArray(file.data.slides)) {
+  if (!isRecord(file.data)) {
     throw new Error("프로젝트 데이터가 손상되었습니다.");
   }
 
-  return file;
+  const data = file.data as Partial<SlideForgeProjectFile["data"]>;
+  const slides = sanitizeImportedSlides(Array.isArray(data.slides) ? data.slides : []);
+
+  return {
+    ...file,
+    includeImages: Boolean(file.includeImages),
+    data: {
+      currentStep: normalizeWizardStep(asNumber(data.currentStep, DEFAULT_PROJECT_DATA.currentStep) as SlideWizardData["currentStep"]),
+      aiProvider: asOneOf<AIProvider>(data.aiProvider, ["codex", "claude-code"] as const, "codex"),
+      inputMode: asOneOf<InputMode>(data.inputMode, ["ai-generate", "direct-text"] as const, "ai-generate"),
+      title: asString(data.title).slice(0, 300),
+      purpose: asString(data.purpose).slice(0, 4000),
+      tone: asOneOf<Tone>(data.tone, ["business", "casual", "academic", "minimal"] as const, "business"),
+      slideCount: sanitizeSlideCount(data.slideCount),
+      content: asString(data.content).slice(0, 200_000),
+      sourceUrl: asString(data.sourceUrl).slice(0, 2000),
+      theme: asOneOf<ThemeId>(
+        data.theme,
+        [
+          "modern-dark",
+          "clean-white",
+          "gradient-blue",
+          "nature-green",
+          "corporate-navy",
+          "creative-coral",
+        ] as const,
+        "clean-white",
+      ),
+      brandPresetId: typeof data.brandPresetId === "string" ? data.brandPresetId.slice(0, 120) : null,
+      font: asOneOf<FontOption>(data.font, ["Pretendard", "Noto Sans KR", "IBM Plex Sans KR"] as const, "Pretendard"),
+      deckFormat: asOneOf<DeckFormat>(data.deckFormat, ["presenter", "detailed"] as const, "presenter"),
+      visualStyle: asOneOf<VisualStyle>(
+        data.visualStyle,
+        ["professional", "creative", "bold-playful", "minimal"] as const,
+        "professional",
+      ),
+      generationMode: asOneOf<GenerationMode>(data.generationMode, ["quick", "guide"] as const, "guide"),
+      deckRenderMode: asOneOf<DeckRenderMode>(data.deckRenderMode, ["editable", "image-deck"] as const, "editable"),
+      stylePrompt: asString(data.stylePrompt).slice(0, 10_000),
+      outline: sanitizeOutline(data.outline),
+      outlineApproved: asBoolean(data.outlineApproved),
+      slides,
+      selectedSlideIndex: Math.min(Math.max(0, Math.round(asNumber(data.selectedSlideIndex, 0))), Math.max(0, slides.length - 1)),
+    },
+  };
 }
 
 export function downloadProjectJson(project: SlideForgeProjectFile, baseName: string) {
@@ -100,11 +290,28 @@ export function downloadProjectJson(project: SlideForgeProjectFile, baseName: st
   window.URL.revokeObjectURL(url);
 }
 
-export function sanitizeImportedSlides(slides: GeneratedSlide[]) {
-  return slides.map((slide, index) => ({
-    ...slide,
-    slideNumber: index + 1,
-    bullets: Array.isArray(slide.bullets) ? slide.bullets : [],
-    notes: typeof slide.notes === "string" ? slide.notes : "",
-  }));
+export function sanitizeImportedSlides(slides: unknown[]): GeneratedSlide[] {
+  return slides
+    .filter(isRecord)
+    .map((slide, index) => {
+      const title = (asString(slide.title, `슬라이드 ${index + 1}`).trim() || `슬라이드 ${index + 1}`).slice(0, 500);
+      const imageData = asString(slide.imageData);
+      const sanitized: GeneratedSlide = {
+        id: asString(slide.id, `imported-${index + 1}-${Date.now()}`).slice(0, 256),
+        slideNumber: index + 1,
+        type: asOneOf(slide.type, SLIDE_TYPES, "content"),
+        title,
+        subtitle: asString(slide.subtitle).trim().slice(0, 2000) || undefined,
+        bullets: sanitizeStringArray(slide.bullets, 16, 2000),
+        notes: asString(slide.notes).slice(0, 20_000),
+        sourceRefs: sanitizeStringArray(slide.sourceRefs, 8, 1000),
+        imagePrompt: asString(slide.imagePrompt).trim().slice(0, 30_000) || undefined,
+        imageData: imageData.startsWith("data:image/") && imageData.length <= 12_000_000 ? imageData : undefined,
+        textOverlayMode: asBoolean(slide.textOverlayMode) || undefined,
+        chart: sanitizeChart(slide.chart),
+        kpiCards: sanitizeKpiCards(slide.kpiCards),
+      };
+
+      return sanitized;
+    });
 }
