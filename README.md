@@ -2,6 +2,8 @@
 
 SlideForge는 로컬에서 실행하는 오픈 소스 AI 프레젠테이션 제작 도구입니다. 주제나 원문을 입력해 슬라이드 초안을 만들고, 브라우저에서 내용을 편집한 뒤 PPTX 또는 PDF로 내보낼 수 있습니다.
 
+![SlideForge 대표 이미지](./public/slideforge-cover.png)
+
 텍스트 생성에는 별도의 OpenAI API 키를 사용하지 않습니다. 사용자가 공식 Codex CLI 또는 Claude Code에 직접 로그인하면 SlideForge가 해당 로컬 CLI를 호출합니다. 계정 아이디, 비밀번호, 세션 토큰은 SlideForge 화면에 입력하거나 프로젝트에 저장하지 않습니다.
 
 ## 주요 기능
@@ -13,6 +15,34 @@ SlideForge는 로컬에서 실행하는 오픈 소스 AI 프레젠테이션 제�
 - Codex CLI와 Claude Code 중 생성 공급자 선택
 - 브라우저를 통한 공식 계정 로그인 상태 확인
 - 로컬 전용 실행(`127.0.0.1`)과 API 키 없는 기본 구성
+
+## 화면으로 보는 사용 흐름
+
+아래 이미지는 README 설명을 위한 예시 프로젝트 화면입니다.
+
+### 1. 주제와 출력 방식 선택
+
+![SlideForge 기본 설정 화면](./public/readme/slideforge-step1-setup.png)
+
+주제, 대상·목적, 분량, 출력 방식, AI 공급자를 정합니다. Codex CLI 또는 Claude Code 로그인 상태를 확인한 뒤 다음 단계로 이동합니다.
+
+### 2. 내용과 디자인 지시 입력
+
+![SlideForge 콘텐츠 입력 화면](./public/readme/slideforge-step2-content.png)
+
+발표 키워드, 원문, YouTube·웹페이지·자료 파일, 디자인 시스템과 스타일 지시를 추가합니다.
+
+### 3. 슬라이드 편집
+
+![SlideForge 슬라이드 편집 화면](./public/readme/slideforge-step3-editor.png)
+
+생성된 슬라이드를 선택해 제목, 본문, 차트, KPI, 발표자 노트를 직접 수정하고 품질 체크 결과를 보면서 보강합니다.
+
+### 4. PPTX 또는 PDF 내보내기
+
+![SlideForge 내보내기 옵션 화면](./public/readme/slideforge-export-options.png)
+
+파일명, 형식, 슬라이드 크기, 발표자 노트 포함 여부를 정한 뒤 PowerPoint 또는 PDF로 내려받습니다.
 
 ## 동작 방식
 
