@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const savedProjectState = {
   currentStep: 3,
@@ -68,6 +68,25 @@ const outlineReviewState = {
     },
   ],
 };
+
+async function seed(page: Page, state: object) {
+  await page.addInitScript((value) => {
+    if (!window.sessionStorage.getItem("slideforge-wizard-v3")) {
+      window.sessionStorage.setItem("slideforge-wizard-v3", JSON.stringify({ state: value, version: 0 }));
+    }
+  }, state);
+  await page.goto("/");
+}
+
+function savedSlides(page: Page) {
+  return page.evaluate(() => JSON.parse(window.sessionStorage.getItem("slideforge-wizard-v3") ?? "{}").state.slides);
+}
+
+async function mockAuth(page: Page) {
+  const ready = { installed: true, authenticated: true };
+  await page.route("**/api/ai-auth/status", (route) => 
+    route.fulfill({ json: { localOnly: true, providers: { codex: ready, "claude-code": ready } } }));
+}
 
 test.describe("SlideForge wizard", () => {
   test("Step 1 → 3 navigation and UI smoke", async ({ page }) => {
@@ -224,5 +243,148 @@ test.describe("SlideForge wizard", () => {
     await expect(
       page.getByRole("heading", { name: "저장한 프로젝트는 다시 불러올 수 있어야 합니다" }),
     ).toBeVisible();
+  });
+
+  test("text, KPI and chart values can be edited on the slide", async ({ page }) => {
+    await seed(page, {
+      ...savedProjectState,
+      slides: [
+        { ...savedProjectState.slides[0], id: "e2e-kpi", type: "kpi", title: "도서관 이용 현황", bullets: [], kpiCards: [{ value: "412명", label: "야간 이용자", description: "평일 기준" }] },
+        { ...savedProjectState.slides[0], id: "e2e-chart", slideNumber: 2, type: "chart", title: "월별 대출", bullets: [], chart: { chartType: "bar", labels: ["4월", "5월"], values: [120, 90], unit: "권" } },
+      ],
+    });
+    const slide = page.locator("[data-slide-theme]").last();
+
+    await slide.getByRole("button", { name: "412명" }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("1,024명");
+    await page.keyboard.press("Enter");
+    await expect(slide.getByRole("button", { name: "1,024명" })).toBeVisible();
+
+    await slide.getByRole("button", { name: "야간 이용자" }).click();
+    await page.keyboard.type(" 취소할 글");
+    await page.waitForTimeout(500);
+    await page.keyboard.press("Escape");
+    await expect(slide.getByRole("button", { name: "야간 이용자", exact: true })).toBeVisible();
+
+    await page.getByText("월별 대출").first().click();
+    await slide.getByRole("button", { name: "120권" }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("135.5");
+    await page.keyboard.press("Enter");
+    await slide.getByRole("button", { name: "90권" }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("많음");
+    await page.keyboard.press("Enter");
+    await expect(slide.getByRole("button", { name: "90권" })).toBeVisible();
+
+    const slides = await savedSlides(page);
+    expect(slides[0].kpiCards).toEqual([{ value: "1,024명", label: "야간 이용자", description: "평일 기준" }]);
+    expect(slides[1].chart.values).toEqual([135.5, 90]);
+  });
+
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 800, height: 560 }]) {
+    test(`a deck can be downloaded from a ${viewport.width}x${viewport.height} window`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await seed(page, savedProjectState);
+
+      await page.getByRole("button", { name: "내보내기", exact: true }).first().click();
+      await page.getByRole("checkbox", { name: /발표자 노트 포함/ }).click();
+      const downloadPromise = page.waitForEvent("download");
+      await page.getByRole("button", { name: "다운로드", exact: true }).click({ timeout: 5_000 });
+
+      expect((await downloadPromise).suggestedFilename()).toMatch(/\.pptx$/);
+    });
+  }
+
+  test("a cleared subtitle can be typed again", async ({ page }) => {
+    await seed(page, { ...savedProjectState, slides: [{ ...savedProjectState.slides[0], subtitle: "처음 부제" }] });
+    const slide = page.locator("[data-slide-theme]").last();
+
+    await slide.getByRole("button", { name: "처음 부제" }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Backspace");
+    await page.waitForTimeout(600);
+    await page.keyboard.type("다시 쓴 부제");
+    await page.keyboard.press("Enter");
+
+    await expect(slide.getByRole("button", { name: "다시 쓴 부제" })).toBeVisible();
+  });
+
+  test("typing survives a reload before the field loses focus", async ({ page }) => {
+    await seed(page, savedProjectState);
+    const slide = page.locator("[data-slide-theme]").last();
+
+    await slide.getByRole("button", { name: savedProjectState.slides[0].title }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("바로 새로 고쳐도 남는 제목");
+    await page.reload();
+
+    expect((await savedSlides(page))[0].title).toBe("바로 새로 고쳐도 남는 제목");
+  });
+
+  test("loading a file asks before replacing the current deck", async ({ page }, testInfo) => {
+    const filePath = testInfo.outputPath("other.slideforge.json");
+    await fs.writeFile(filePath, JSON.stringify({ app: "SlideForge", version: 1, data: { ...savedProjectState, title: "다른 발표" } }));
+    await seed(page, savedProjectState);
+
+    for (const accept of [false, true]) {
+      const dialogPromise = page.waitForEvent("dialog");
+      const fileChooserPromise = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "불러오기", exact: true }).click();
+      await (await fileChooserPromise).setFiles(filePath);
+      const dialog = await dialogPromise;
+      await (accept ? dialog.accept() : dialog.dismiss());
+
+      if (accept) {
+        await expect(page.getByText("불러오기 완료 · 1장")).toBeVisible();
+      } else {
+        await expect(page.getByText("불러오기 완료 · 1장")).toHaveCount(0);
+      }
+    }
+  });
+
+  test("a truncated project file is explained in Korean", async ({ page }, testInfo) => {
+    const filePath = testInfo.outputPath("cut.slideforge.json");
+    await fs.writeFile(filePath, JSON.stringify({ app: "SlideForge", version: 1, data: savedProjectState }).slice(0, 300));
+    await page.goto("/");
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "불러오기", exact: true }).click();
+    await (await fileChooserPromise).setFiles(filePath);
+
+    await expect(page.getByText(/파일이 중간에 끊겼거나/)).toBeVisible();
+  });
+
+  test("the outline can be generated again, before and after the slides exist", async ({ page }) => {
+    await mockAuth(page);
+    let requests = 0;
+    await page.route("**/api/generate-outline", (route) => {
+      requests += 1;
+      return route.fulfill({ json: { outline: [1, 2].map((n) => ({ slideNumber: n, type: "content", title: `새 구성 ${requests}-${n}`, summary: "요약" })) } });
+    });
+    await page.route("**/api/generate-slides", (route) =>
+      route.fulfill({ json: { slides: [{ ...savedProjectState.slides[0], id: "made", title: "새로 만든 장" }] } }));
+    await seed(page, outlineReviewState);
+
+    await page.getByRole("button", { name: "아웃라인 다시 생성" }).last().click();
+    await expect(page.getByLabel("아웃라인 1 제목")).toHaveValue("새 구성 1-1");
+    await page.getByRole("button", { name: "아웃라인 승인 후 슬라이드 생성" }).click();
+    await expect(page.getByRole("heading", { name: "새로 만든 장" })).toBeVisible();
+
+    await page.getByRole("button", { name: "아웃라인 다시 생성" }).click();
+    await expect(page.getByLabel("아웃라인 1 제목")).toHaveValue("새 구성 2-1");
+    await expect(page.getByText("지금 슬라이드 1장은 그대로 남아 있습니다")).toBeVisible();
+    expect((await savedSlides(page))[0].title).toBe("새로 만든 장");
+  });
+
+  test("numbers missing from the source are listed for the user to check", async ({ page }) => {
+    await seed(page, {
+      ...savedProjectState,
+      title: "도서관 이용",
+      content: "하루 평균 이용자는 412명이고 예산은 3억 원이다.",
+      slides: [{ ...savedProjectState.slides[0], title: "하루 412명이 찾는 도서관", subtitle: "", bullets: ["예산 3억 원", "만족도 92.4%"], notes: "" }],
+    });
+
+    await expect(page.getByText(/원문에서 찾지 못한 숫자: 92\.4%\./)).toBeVisible();
   });
 });

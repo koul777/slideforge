@@ -141,10 +141,14 @@ export interface GenerateOutlineRequest {
 
 export interface GenerateOutlineResponse {
   outline: OutlineSlide[];
+  /** 요청한 장수와 다르게 받았을 때 알리는 말 */
+  notice?: string;
 }
 
 export interface GenerateSlidesResponse {
   slides: GeneratedSlide[];
+  /** 요청한 장수와 다르게 받았을 때 알리는 말 */
+  notice?: string;
 }
 
 export interface ExportPptxRequest {

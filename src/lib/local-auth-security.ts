@@ -35,6 +35,16 @@ function parseHostHeader(host: string, protocol: string) {
   }
 }
 
+/**
+ * 다른 웹사이트가 사용자의 브라우저를 시켜 이 앱에 보낸 요청을 막는다.
+ * AI를 쓰지 않는 기능(내보내기, 파일 읽기, 팀 브랜드)에도 쓰므로 CLI_AI_AUTH_DISABLED와는 상관없다.
+ */
+export function rejectForeignRequest(request: Request): Response | null {
+  return validateRequestOrigin(request)
+    ? Response.json({ error: "SlideForge 화면에서 보낸 요청만 처리합니다." }, { status: 403 })
+    : null;
+}
+
 export function validateLocalAuthRequest(
   request: Request,
   options: { mutation?: boolean } = {},
@@ -43,6 +53,13 @@ export function validateLocalAuthRequest(
     return "로컬 AI 인증 제어가 비활성화되어 있습니다.";
   }
 
+  return validateRequestOrigin(request, options);
+}
+
+function validateRequestOrigin(
+  request: Request,
+  options: { mutation?: boolean } = {},
+): string | null {
   let requestUrl: URL;
 
   try {

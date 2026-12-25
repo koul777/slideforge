@@ -71,6 +71,28 @@ export const THEME_COLOR_TOKENS: Record<ThemeId, ThemeColorTokens> = {
   },
 };
 
+function mixHex(from: string, to: string, share: number) {
+  const channel = (at: number) =>
+    Math.round(parseInt(from.slice(at, at + 2), 16) * (1 - share) + parseInt(to.slice(at, at + 2), 16) * share)
+      .toString(16)
+      .padStart(2, "0");
+  return `${channel(0)}${channel(2)}${channel(4)}`.toUpperCase();
+}
+
+/** 화면, PPTX, PDF가 함께 쓰는 차트 색. 배경색과 비슷한 색은 넣지 않는다. */
+export function getChartPalette(
+  tokens: Pick<ThemeColorTokens, "accent" | "accentAlt" | "muted" | "text">,
+) {
+  return [
+    tokens.accent,
+    tokens.accentAlt,
+    tokens.muted,
+    mixHex(tokens.accent, tokens.text, 0.45),
+    mixHex(tokens.accentAlt, tokens.text, 0.45),
+    mixHex(tokens.muted, tokens.text, 0.5),
+  ];
+}
+
 export function hexToCssRgb(hex: string) {
   const value = hex.replace("#", "");
   return `#${value.length === 6 ? value : value.padStart(6, "0")}`;

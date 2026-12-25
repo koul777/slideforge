@@ -42,24 +42,20 @@ export async function persistSlideImages(slides: GeneratedSlide[]) {
   );
 }
 
-export async function restoreSlideImages(slides: GeneratedSlide[]): Promise<GeneratedSlide[]> {
-  const restored = await Promise.all(
-    slides.map(async (slide) => {
-      if (slide.imageData) {
-        return slide;
+export async function loadSlideImages(slideIds: string[]) {
+  const images = new Map<string, string>();
+
+  await Promise.all(
+    slideIds.map(async (slideId) => {
+      const image = await loadSlideImage(slideId);
+
+      if (image) {
+        images.set(slideId, image);
       }
-
-      const cached = await loadSlideImage(slide.id);
-
-      if (!cached) {
-        return slide;
-      }
-
-      return { ...slide, imageData: cached };
     }),
   );
 
-  return restored;
+  return images;
 }
 
 export async function clearAllSlideImages() {

@@ -1,3 +1,4 @@
+import { findUnsupportedNumbers, listSlideNumbers, type SourceNumbers } from "@/lib/source-numbers";
 import type { DeckRenderMode, GeneratedSlide, SlideType } from "@/types";
 
 export type DeckQualitySeverity = "good" | "warning" | "critical";
@@ -15,6 +16,8 @@ export interface DeckQualityAudit {
   summary: string;
   strengths: string[];
   issues: DeckQualityIssue[];
+  /** issues 맨 앞에 있는, 숫자를 확인하라는 항목 수. 화면에서 줄이지 않고 모두 보여 준다. */
+  numberIssueCount?: number;
 }
 
 const GENERIC_TITLES = [
@@ -75,6 +78,30 @@ function gradeFromScore(score: number): DeckQualityAudit["grade"] {
   return "D";
 }
 
+const listNumbers = (numbers: string[]) =>
+  numbers.slice(0, 8).join(", ") + (numbers.length > 8 ? ` 외 ${numbers.length - 8}개` : "");
+
+/** 원문과 대조한다. 원문이 없으면 무엇이 지어낸 값인지 알 수 없으므로 한 번만 알린다. */
+function checkNumbers(slides: GeneratedSlide[], source: SourceNumbers | null): DeckQualityIssue[] {
+  if (!source) {
+    const numbers = listSlideNumbers(slides);
+    return numbers.length === 0
+      ? []
+      : [{
+          severity: "warning",
+          title: "출처를 확인할 숫자",
+          detail: `원문 없이 주제만으로 만든 자료입니다. ${listNumbers(numbers)}의 출처를 직접 확인해 주세요.`,
+        }];
+  }
+
+  return findUnsupportedNumbers(slides, source).map(({ slideNumber, numbers }) => ({
+    severity: "critical",
+    slideNumber,
+    title: "원문에 없는 숫자",
+    detail: `원문에서 찾지 못한 숫자: ${listNumbers(numbers)}. 직접 계산하거나 적은 값이 아니면 고쳐 주세요.`,
+  }));
+}
+
 function pushIssue(
   issues: DeckQualityIssue[],
   issue: DeckQualityIssue,
@@ -85,8 +112,11 @@ function pushIssue(
 export function auditDeckQuality(
   slides: GeneratedSlide[],
   deckRenderMode: DeckRenderMode,
+  /** 원문에서 모은 숫자. 원문이 없으면 null, 대조하지 않으려면 생략한다. */
+  source?: SourceNumbers | null,
 ): DeckQualityAudit {
-  const issues: DeckQualityIssue[] = [];
+  const issues: DeckQualityIssue[] = source === undefined ? [] : checkNumbers(slides, source);
+  const numberIssueCount = issues.length;
   const strengths: string[] = [];
 
   if (slides.length === 0) {
@@ -300,5 +330,6 @@ export function auditDeckQuality(
     summary,
     strengths: strengths.slice(0, 4),
     issues,
+    numberIssueCount,
   };
 }

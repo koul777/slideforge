@@ -2,13 +2,13 @@
 
 import { useEffect, useRef } from "react";
 
-import { persistSlideImages, restoreSlideImages } from "@/lib/slide-image-store";
+import { loadSlideImages, persistSlideImages } from "@/lib/slide-image-store";
 import { useSlideStore } from "@/store/useSlideStore";
 
 /** sessionStorage persist에서 제외된 imageData를 IndexedDB에서 복원·동기화 */
 export function SlideImageHydrator() {
   const slides = useSlideStore((state) => state.slides);
-  const setSlides = useSlideStore((state) => state.setSlides);
+  const mergeSlideImages = useSlideStore((state) => state.mergeSlideImages);
   const lastRestoreSignature = useRef<string | null>(null);
 
   useEffect(() => {
@@ -25,16 +25,13 @@ export function SlideImageHydrator() {
 
     lastRestoreSignature.current = signature;
 
-    void restoreSlideImages(slides).then((restored) => {
-      const needsUpdate = restored.some(
-        (slide, index) => slide.imageData && !slides[index]?.imageData,
-      );
-
-      if (needsUpdate) {
-        setSlides(restored);
+    // 그림을 읽어 오는 사이에 고친 글이나 고른 장이 바뀌지 않도록 그림만 합친다.
+    void loadSlideImages(slides.filter((slide) => !slide.imageData).map((slide) => slide.id)).then((images) => {
+      if (images.size > 0) {
+        mergeSlideImages(images);
       }
     });
-  }, [slides, setSlides]);
+  }, [slides, mergeSlideImages]);
 
   useEffect(() => {
     if (slides.length === 0) {

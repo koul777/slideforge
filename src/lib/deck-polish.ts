@@ -11,16 +11,6 @@ interface PolishDeckContext {
 const EVIDENCE_SIGNAL =
   /근거|출처|원문|자료|데이터|수치|사례|리스크|가정|확인|evidence|source|citation/i;
 
-function compactSentence(value: string, maxLength: number) {
-  const normalized = value.replace(/\s+/g, " ").trim();
-
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-
-  return `${normalized.slice(0, Math.max(0, maxLength - 3)).trim()}...`;
-}
-
 function getEvidenceHint(content: string) {
   if (content.trim()) {
     return "근거: 업로드/입력된 원문 자료 범위에서 확인한 내용만 우선합니다.";
@@ -43,23 +33,6 @@ function extractSourceLabels(content: string) {
   ].map((match) => `${match[1]}: ${match[2].trim()}`);
 
   return [...new Set(labels)].slice(0, 12);
-}
-
-function polishSubtitle(slide: GeneratedSlide, context: PolishDeckContext) {
-  const current = slide.subtitle?.trim() ?? "";
-
-  if (slide.type === "title" || slide.type === "section" || current.length >= 18) {
-    return current || undefined;
-  }
-
-  const firstBullet = slide.bullets.find((bullet) => bullet.trim().length > 0);
-  const source = firstBullet || context.purpose || slide.notes || context.deckTitle;
-
-  if (!source.trim()) {
-    return current || undefined;
-  }
-
-  return compactSentence(source, 96);
 }
 
 function polishNotes(slide: GeneratedSlide, context: PolishDeckContext) {
@@ -91,7 +64,6 @@ function polishNotes(slide: GeneratedSlide, context: PolishDeckContext) {
 function polishSourceRefs(
   slide: GeneratedSlide,
   context: PolishDeckContext,
-  slideIndex: number,
 ) {
   const refs =
     slide.sourceRefs?.map((ref) => ref.trim()).filter(Boolean).slice(0, 8) ?? [];
@@ -103,8 +75,9 @@ function polishSourceRefs(
   if (context.content.trim()) {
     const sourceLabels = extractSourceLabels(context.content);
 
-    if (sourceLabels.length > 0) {
-      return [sourceLabels[slideIndex % sourceLabels.length]];
+    // 자료가 여럿이면 어느 자료에서 나왔는지 알 수 없다. 추측해서 적지 않는다.
+    if (sourceLabels.length === 1) {
+      return sourceLabels;
     }
 
     return ["입력 원문 자료"];
@@ -131,13 +104,12 @@ export function polishGeneratedSlides(
   slides: GeneratedSlide[],
   context: PolishDeckContext,
 ): GeneratedSlide[] {
-  return slides.map((slide, index) => {
-    const sourceRefs = polishSourceRefs(slide, context, index);
+  return slides.map((slide) => {
+    const sourceRefs = polishSourceRefs(slide, context);
     const withRefs = { ...slide, sourceRefs };
 
     return {
       ...withRefs,
-      subtitle: polishSubtitle(withRefs, context),
       notes: polishNotes(withRefs, context),
       imagePrompt: polishImagePrompt(withRefs, context),
     };

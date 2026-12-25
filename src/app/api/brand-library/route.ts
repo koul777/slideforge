@@ -4,6 +4,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 
 import type { BrandPreset } from "@/lib/brand-presets";
+import { rejectForeignRequest } from "@/lib/local-auth-security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,13 @@ function writeBrands(brands: BrandPreset[]) {
   fs.writeFileSync(BRANDS_FILE, JSON.stringify({ brands: brands.slice(0, 50) }, null, 2), "utf8");
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   try {
     return NextResponse.json({ brands: readBrands() });
   } catch (error) {
@@ -44,6 +51,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   try {
     const body = (await request.json()) as { preset?: BrandPreset };
 
@@ -65,6 +78,12 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

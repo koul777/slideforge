@@ -13,7 +13,16 @@ export default defineConfig({
     baseURL,
     trace: "on-first-retry",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // Playwright가 받아 둔 브라우저가 없는 PC에서는 이 변수로 실행 파일을 알려 준다.
+        launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined },
+      },
+    },
+  ],
   webServer: {
     command: `npm run dev -- -p ${port}`,
     url: baseURL,

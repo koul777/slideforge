@@ -75,8 +75,9 @@ export function ExportModal({
         type="button"
       />
 
-      <div className="relative z-10 w-full max-w-2xl overflow-hidden rounded-[32px] border border-white/70 bg-white shadow-[0_40px_100px_-48px_rgba(15,23,42,0.5)]">
-        <div className="border-b border-slate-200/80 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(248,250,252,0.96))] px-6 py-6 sm:px-8">
+      {/* 창이 낮으면 가운데만 스크롤해 다운로드 단추가 늘 보이게 한다. */}
+      <div className="relative z-10 flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-[32px] border border-white/70 bg-white shadow-[0_40px_100px_-48px_rgba(15,23,42,0.5)]">
+        <div className="shrink-0 border-b border-slate-200/80 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(248,250,252,0.96))] px-6 py-6 sm:px-8">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.28em] text-slate-400">Export Workspace</p>
@@ -112,7 +113,7 @@ export function ExportModal({
           </div>
         </div>
 
-        <div className="grid gap-6 px-6 py-6 sm:px-8 lg:grid-cols-[1.05fr_0.95fr]">
+        <div className="grid min-h-0 gap-6 overflow-y-auto px-6 py-6 sm:px-8 lg:grid-cols-[1.05fr_0.95fr]">
           <div className="space-y-5">
             <div className="space-y-2">
               <Label htmlFor="export-file-name">파일명</Label>
@@ -137,17 +138,15 @@ export function ExportModal({
               />
             </div>
 
-            {exportFormat === "pptx" ? (
-              <div className="space-y-2">
-                <Label htmlFor="export-slide-size">슬라이드 크기</Label>
-                <Select
-                  id="export-slide-size"
-                  onValueChange={(value) => onSlideSizeChange(value as ExportSlideSize)}
-                  options={exportSlideSizeOptions}
-                  value={slideSize}
-                />
-              </div>
-            ) : null}
+            <div className="space-y-2">
+              <Label htmlFor="export-slide-size">슬라이드 크기</Label>
+              <Select
+                id="export-slide-size"
+                onValueChange={(value) => onSlideSizeChange(value as ExportSlideSize)}
+                options={exportSlideSizeOptions}
+                value={slideSize}
+              />
+            </div>
 
             {exportFormat === "pptx" ? (
               <label className="flex items-start gap-3 rounded-[24px] border border-slate-200 bg-slate-50/80 px-4 py-4 text-sm text-slate-700">
@@ -176,7 +175,9 @@ export function ExportModal({
               <span>
                 발표자 노트 포함
                 <span className="mt-1 block text-xs leading-5 text-slate-500">
-                  편집 화면 하단의 발표자 노트를 PPT 각 슬라이드의 notes 영역에 같이 저장합니다.
+                  {exportFormat === "pdf"
+                    ? "발표자 노트와 출처를 각 슬라이드 아래에 적습니다. 청중에게 나눠 줄 파일이면 끄세요."
+                    : "편집 화면 하단의 발표자 노트를 PPT 각 슬라이드의 notes 영역에 같이 저장합니다."}
                 </span>
               </span>
             </label>
@@ -207,7 +208,7 @@ export function ExportModal({
           </div>
         </div>
 
-        <div className="flex flex-col-reverse gap-3 border-t border-slate-200/80 bg-slate-50/70 px-6 py-5 sm:flex-row sm:items-center sm:justify-end sm:px-8">
+        <div className="flex shrink-0 flex-col-reverse gap-3 border-t border-slate-200/80 bg-slate-50/70 px-6 py-5 sm:flex-row sm:items-center sm:justify-end sm:px-8">
           <Button disabled={isDownloading} onClick={onClose} variant="ghost">
             취소
           </Button>

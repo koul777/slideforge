@@ -4,356 +4,146 @@ import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
+import { withoutControlCharacters } from "@/lib/control-characters";
+import { wrapText } from "@/lib/text-fit";
+import { renderSlideLayout, slideSizePresets } from "@/lib/pptx/layouts";
+import { getPptTheme } from "@/lib/pptx/themes";
 import type { ExportPptxRequest, GeneratedSlide } from "@/types";
 
-const PAGE_WIDTH = 792;
-const PAGE_HEIGHT = 446;
+import { PdfDeck, PdfSlideCanvas, type PdfFonts } from "./canvas";
 
-const PDF_FONT_FILES: Partial<Record<ExportPptxRequest["font"], { regular: string; bold?: string }>> = {
-  "Noto Sans KR": {
-    regular: "NotoSansKR-Regular.otf",
-    bold: "NotoSansKR-Bold.otf",
-  },
-  "IBM Plex Sans KR": {
-    regular: "IBMPlexSansKR-Regular.otf",
-    bold: "IBMPlexSansKR-Bold.otf",
-  },
+const POINTS = 72;
+
+const PROJECT_FONTS: Partial<Record<ExportPptxRequest["font"], [string, string]>> = {
+  "Noto Sans KR": ["NotoSansKR-Regular.otf", "NotoSansKR-Bold.otf"],
+  "IBM Plex Sans KR": ["IBMPlexSansKR-Regular.otf", "IBMPlexSansKR-Bold.otf"],
 };
 
-type PdfFontSet = {
-  regular: PDFFont;
-  bold: PDFFont;
-  embeddedKoreanFont: boolean;
-};
+/** 운영체제에 들어 있는 한글 글꼴. 앞에서부터 있는 것을 쓴다. */
+const SYSTEM_FONTS: Array<[string, string]> = [
+  ["C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\malgunbd.ttf"],
+  ["/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"],
+  ["/System/Library/Fonts/Supplemental/AppleGothic.ttf", "/System/Library/Fonts/Supplemental/AppleGothic.ttf"],
+  ["/Library/Fonts/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf"],
+];
 
-function findExistingFile(candidates: string[]) {
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+function getFontCandidates(font: ExportPptxRequest["font"]) {
+  const project = PROJECT_FONTS[font];
+  const inProject = project
+    ? ["public", "assets"].map((folder) => project.map((name) => path.join(process.cwd(), folder, "fonts", name)))
+    : [];
+
+  return [...inProject, ...SYSTEM_FONTS].filter(([regular]) => fs.existsSync(regular));
 }
 
-function getProjectFontCandidates(fileName: string) {
-  return [
-    path.join(process.cwd(), "public", "fonts", fileName),
-    path.join(process.cwd(), "assets", "fonts", fileName),
-  ];
+function hasNonBasicText(slides: GeneratedSlide[]) {
+  return /[^\u0000-\u00ff]/.test(
+    slides
+      .flatMap((slide) => [
+        slide.title,
+        slide.subtitle ?? "",
+        slide.notes,
+        ...(slide.sourceRefs ?? []),
+        ...slide.bullets,
+        ...(slide.chart?.labels ?? []),
+        slide.chart?.unit ?? "",
+        ...(slide.kpiCards ?? []).flatMap((card) => [card.value, card.label, card.description ?? ""]),
+      ])
+      .join(""),
+  );
 }
 
-function resolvePdfFontPaths(font: ExportPptxRequest["font"]) {
-  const mapped = PDF_FONT_FILES[font];
-  const regularCandidates = [
-    ...(mapped ? getProjectFontCandidates(mapped.regular) : []),
-    "C:\\Windows\\Fonts\\malgun.ttf",
-  ];
-  const regular = findExistingFile(regularCandidates);
-  const bold = findExistingFile([
-    ...(mapped?.bold ? getProjectFontCandidates(mapped.bold) : []),
-    "C:\\Windows\\Fonts\\malgunbd.ttf",
-    ...(regular ? [regular] : []),
-  ]);
+async function loadFonts(pdf: PDFDocument, font: ExportPptxRequest["font"], slides: GeneratedSlide[]): Promise<PdfFonts> {
+  pdf.registerFontkit(fontkit);
 
-  return { regular, bold };
-}
-
-function hasNonBasicText(value: string) {
-  return /[^\u0000-\u00ff]/.test(value);
-}
-
-function slideHasNonBasicText(slide: GeneratedSlide) {
-  const pieces = [
-    slide.title,
-    slide.subtitle ?? "",
-    slide.notes,
-    ...(slide.sourceRefs ?? []),
-    ...slide.bullets,
-    ...(slide.chart?.labels ?? []),
-    ...(slide.kpiCards ?? []).flatMap((card) => [card.value, card.label, card.description ?? ""]),
-  ];
-
-  return pieces.some(hasNonBasicText);
-}
-
-async function loadPdfFonts(pdf: PDFDocument, font: ExportPptxRequest["font"], slides: GeneratedSlide[]): Promise<PdfFontSet> {
-  const fontPaths = resolvePdfFontPaths(font);
-
-  if (fontPaths.regular) {
-    pdf.registerFontkit(fontkit);
-
-    const regular = await pdf.embedFont(fs.readFileSync(fontPaths.regular), { subset: true });
-    const bold = await pdf.embedFont(fs.readFileSync(fontPaths.bold ?? fontPaths.regular), { subset: true });
-
-    return { regular, bold, embeddedKoreanFont: true };
+  for (const [regularPath, boldPath] of getFontCandidates(font)) {
+    try {
+      const embed = (file: string): Promise<PDFFont> => pdf.embedFont(fs.readFileSync(file), { subset: true });
+      const regular = await embed(regularPath);
+      const bold = boldPath !== regularPath && fs.existsSync(boldPath) ? await embed(boldPath) : regular;
+      return { regular, bold };
+    } catch {
+      // 읽지 못하는 글꼴 파일이면 다음 후보로 넘어간다.
+    }
   }
 
-  if (slides.some(slideHasNonBasicText)) {
+  // 배치 코드가 한글 안내 문구를 넣는 일이 있어, 한글 글꼴이 없으면 영문만 있는 자료도 확인하고 넘어간다.
+  if (hasNonBasicText(slides)) {
     throw new Error(
-      "PDF 한글 내보내기에 사용할 한글 폰트를 찾지 못했습니다. public/fonts에 NotoSansKR-Regular.otf를 추가해 주세요.",
+      "PDF 한글 내보내기에 사용할 한글 폰트를 찾지 못했습니다. public/fonts에 NotoSansKR-Regular.otf를 추가하고 글꼴을 Noto Sans KR로 골라 주세요.",
     );
-  }
-
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const regular = await pdf.embedFont(StandardFonts.Helvetica);
-
-  return { regular, bold, embeddedKoreanFont: false };
-}
-
-function parseDataUrl(dataUrl: string) {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-
-  if (!match) {
-    return null;
   }
 
   return {
-    mime: match[1],
-    bytes: Buffer.from(match[2], "base64"),
+    regular: await pdf.embedFont(StandardFonts.Helvetica),
+    bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
 }
 
-async function embedSlideImage(pdf: PDFDocument, imageData: string) {
-  const parsed = parseDataUrl(imageData);
+const NOTE_SIZE = 10;
+const NOTE_MARGIN = 40;
 
-  if (!parsed) {
-    return null;
-  }
-
-  if (parsed.mime.includes("png")) {
-    return pdf.embedPng(parsed.bytes);
-  }
-
-  if (parsed.mime.includes("jpeg") || parsed.mime.includes("jpg")) {
-    return pdf.embedJpg(parsed.bytes);
-  }
-
-  return null;
-}
-
-function wrapText(text: string, maxChars: number) {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let current = "";
-
-  for (const word of words) {
-    const next = current ? `${current} ${word}` : word;
-
-    if (next.length > maxChars) {
-      if (current) {
-        lines.push(current);
-      }
-
-      current = word;
-    } else {
-      current = next;
-    }
-  }
-
-  if (current) {
-    lines.push(current);
-  }
-
-  return lines;
-}
-
-async function drawSlidePage(
-  pdf: PDFDocument,
-  slide: GeneratedSlide,
-  fonts: Pick<PdfFontSet, "bold" | "regular">,
-  options: { includeNotes: boolean; deckTitle: string; deckRenderMode?: ExportPptxRequest["deckRenderMode"] },
-) {
-  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-  const margin = 48;
-  const imageDeck = options.deckRenderMode === "image-deck" && slide.imageData;
-
-  if (imageDeck) {
-    const image = await embedSlideImage(pdf, slide.imageData!);
-
-    if (image) {
-      page.drawImage(image, { x: 0, y: 0, width: PAGE_WIDTH, height: PAGE_HEIGHT });
-    }
-
-    return;
-  }
-
-  let y = PAGE_HEIGHT - margin;
-
-  page.drawRectangle({
-    x: 0,
-    y: PAGE_HEIGHT - 6,
-    width: PAGE_WIDTH,
-    height: 6,
-    color: rgb(0.05, 0.11, 0.2),
-  });
-
-  page.drawText(`${slide.slideNumber}`, {
-    x: margin,
-    y: y - 8,
-    size: 10,
-    font: fonts.regular,
-    color: rgb(0.45, 0.5, 0.58),
-  });
-
-  y -= 28;
-
-  const titleLines = wrapText(slide.title, 52).slice(0, 3);
-
-  for (const line of titleLines) {
-    page.drawText(line, {
-      x: margin,
-      y,
-      size: 22,
-      font: fonts.bold,
-      color: rgb(0.07, 0.09, 0.15),
-    });
-    y -= 28;
-  }
-
-  if (slide.subtitle?.trim()) {
-    y -= 4;
-    for (const line of wrapText(slide.subtitle, 60).slice(0, 2)) {
-      page.drawText(line, {
-        x: margin,
-        y,
-        size: 12,
-        font: fonts.regular,
-        color: rgb(0.35, 0.4, 0.48),
-      });
-      y -= 18;
-    }
-  }
-
-  y -= 12;
-
-  if (slide.imageData) {
-    const image = await embedSlideImage(pdf, slide.imageData);
-
-    if (image) {
-      const imageWidth = 220;
-      const imageHeight = (image.height / image.width) * imageWidth;
-
-      page.drawImage(image, {
-        x: PAGE_WIDTH - margin - imageWidth,
-        y: Math.max(margin + 80, y - imageHeight),
-        width: imageWidth,
-        height: imageHeight,
-      });
-    }
-  }
-
-  const bulletX = margin + 8;
-  const maxBullets = slide.type === "kpi" && slide.kpiCards?.length ? 0 : 6;
-
-  for (const bullet of slide.bullets.slice(0, maxBullets)) {
-    for (const line of wrapText(bullet, 58).slice(0, 2)) {
-      page.drawText(`• ${line}`, {
-        x: bulletX,
-        y,
-        size: 13,
-        font: fonts.regular,
-        color: rgb(0.15, 0.18, 0.24),
-      });
-      y -= 20;
-    }
-  }
-
-  if (slide.kpiCards?.length) {
-    let kpiX = margin;
-    const cardWidth = 150;
-
-    for (const card of slide.kpiCards.slice(0, 4)) {
-      page.drawRectangle({
-        x: kpiX,
-        y: y - 56,
-        width: cardWidth,
-        height: 64,
-        borderColor: rgb(0.82, 0.86, 0.9),
-        borderWidth: 1,
-        color: rgb(0.97, 0.98, 0.99),
-      });
-      page.drawText(card.value.slice(0, 12), {
-        x: kpiX + 10,
-        y: y - 22,
-        size: 16,
-        font: fonts.bold,
-        color: rgb(0.05, 0.11, 0.2),
-      });
-      page.drawText(card.label.slice(0, 18), {
-        x: kpiX + 10,
-        y: y - 42,
-        size: 10,
-        font: fonts.regular,
-        color: rgb(0.4, 0.45, 0.52),
-      });
-      kpiX += cardWidth + 12;
-    }
-
-    y -= 80;
-  }
-
-  if (slide.chart?.labels.length) {
-    page.drawText(
-      `[차트] ${slide.chart.chartType}: ${slide.chart.labels.slice(0, 4).join(", ")}`,
-      {
-        x: margin,
-        y: Math.max(margin, y),
-        size: 11,
-        font: fonts.regular,
-        color: rgb(0.3, 0.35, 0.42),
-      },
-    );
-  }
-
-  const noteText = [
+function getNoteLines(deck: PdfDeck, slide: GeneratedSlide, width: number) {
+  const text = [
     slide.notes.trim(),
     slide.sourceRefs?.length ? `Source refs: ${slide.sourceRefs.join(" / ")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
 
-  if (options.includeNotes && noteText) {
-    page.drawText("발표자 노트", {
-      x: margin,
-      y: margin + 36,
-      size: 9,
-      font: fonts.bold,
-      color: rgb(0.5, 0.55, 0.62),
+  return text ? wrapText(text, NOTE_SIZE, width - NOTE_MARGIN * 2, false, deck.measure) : [];
+}
+
+const noteHeight = (lines: string[]) => (lines.length ? 54 + lines.length * NOTE_SIZE * 1.4 : 0);
+
+export async function generatePdfBuffer(input: ExportPptxRequest) {
+  const request = withoutControlCharacters(input);
+  const pdf = await PDFDocument.create();
+  const deck = new PdfDeck(pdf, await loadFonts(pdf, request.font, request.slides));
+  const theme = getPptTheme(request.theme);
+  const size = slideSizePresets[request.slideSize ?? "wide"];
+  const width = size.width * POINTS;
+  const slideHeight = size.height * POINTS;
+  const notes = request.slides.map((slide) => (request.includeNotes ? getNoteLines(deck, slide, width) : []));
+  // 노트는 슬라이드 아래에 모두 적는다. 쪽 크기가 들쭉날쭉하지 않게 가장 긴 노트에 맞추되, 아주 긴 노트는 그 쪽만 늘린다.
+  const common = Math.min(Math.max(0, ...notes.map(noteHeight)), slideHeight * 0.6);
+
+  pdf.setTitle(request.title);
+  pdf.setCreator("SlideForge");
+
+  for (const [index, slide] of request.slides.entries()) {
+    const bottom = Math.max(common, noteHeight(notes[index]));
+    const page = pdf.addPage([width, slideHeight + bottom]);
+    const canvas = new PdfSlideCanvas(deck, page, index + 1, size, bottom);
+
+    renderSlideLayout({
+      slide: canvas,
+      data: slide,
+      theme,
+      fontFace: request.font,
+      size,
+      deckRenderMode: request.deckRenderMode,
     });
+    await canvas.flush(theme.background);
 
-    let noteY = margin + 22;
-
-    for (const line of wrapText(noteText, 90).slice(0, 3)) {
-      page.drawText(line, {
-        x: margin,
-        y: noteY,
-        size: 9,
-        font: fonts.regular,
-        color: rgb(0.45, 0.5, 0.58),
+    if (notes[index].length) {
+      page.drawText("발표자 노트", {
+        x: NOTE_MARGIN, y: bottom - 26, size: 9, font: deck.fonts.bold, color: rgb(0.45, 0.5, 0.58),
       });
-      noteY -= 12;
+      notes[index].forEach((line, row) => {
+        if (!line) return;
+        page.drawText(line, {
+          x: NOTE_MARGIN,
+          y: bottom - 44 - row * NOTE_SIZE * 1.4,
+          size: NOTE_SIZE,
+          font: deck.fonts.regular,
+          color: rgb(0.2, 0.24, 0.31),
+        });
+      });
     }
   }
 
-  page.drawText(options.deckTitle, {
-    x: PAGE_WIDTH - margin - 120,
-    y: margin,
-    size: 8,
-    font: fonts.regular,
-    color: rgb(0.6, 0.64, 0.7),
-  });
-}
-
-export async function generatePdfBuffer(request: ExportPptxRequest) {
-  const pdf = await PDFDocument.create();
-  const { bold, regular } = await loadPdfFonts(pdf, request.font, request.slides);
-
-  for (const slide of request.slides) {
-    await drawSlidePage(pdf, slide, { bold, regular }, {
-      includeNotes: request.includeNotes ?? false,
-      deckTitle: request.title || "SlideForge",
-      deckRenderMode: request.deckRenderMode,
-    });
-  }
-
-  const bytes = await pdf.save();
-
-  return Buffer.from(bytes);
+  return Buffer.from(await pdf.save());
 }
 
 export function getDefaultPdfFileName(title: string) {

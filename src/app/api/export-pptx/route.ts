@@ -1,6 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 
 import { isBoundedString, isOneOf, isRecord, isSafeSlideInput } from "@/lib/ai-request-validation";
+import { rejectForeignRequest } from "@/lib/local-auth-security";
 import { generatePptxBuffer, getDefaultExportFileName, sanitizePptFileName } from "@/lib/pptx/generator";
 import type { ExportPptxRequest } from "@/types";
 
@@ -39,6 +40,12 @@ function isValidRequestBody(body: unknown): body is ExportPptxRequest {
 }
 
 export async function POST(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   let body: ExportPptxRequest;
 
   try {

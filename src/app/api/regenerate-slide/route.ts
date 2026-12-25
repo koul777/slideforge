@@ -10,7 +10,7 @@ import {
   SLIDE_TYPES,
   slideForPrompt,
 } from "@/lib/ai-request-validation";
-import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { CliAiError, generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
 import { polishGeneratedSlides } from "@/lib/deck-polish";
 import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import { buildThemeDesignHint } from "@/lib/slide-design-direction";
@@ -229,11 +229,17 @@ export async function POST(request: Request) {
     const [normalized] = normalizeGeneratedSlides([generated.data.slide], {
       title: body.deckTitle,
       purpose: body.purpose,
-      slideCount: 1,
-      content: body.content ?? "",
       blueprintOnly: isImageDeck,
       singleSlide: true,
     });
+    if (!normalized) {
+      throw new CliAiError(
+        "invalid_output",
+        "AI가 슬라이드 내용을 보내지 않았습니다. 지금 슬라이드는 그대로 두었으니 다시 시도해 주세요.",
+        502,
+      );
+    }
+
     const [polished] = polishGeneratedSlides([normalized], {
       deckTitle: body.deckTitle,
       purpose: body.purpose,

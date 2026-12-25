@@ -13,11 +13,11 @@ import {
   MAX_SOURCE_CHARS,
   SLIDE_TYPES,
 } from "@/lib/ai-request-validation";
-import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { CliAiError, generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
 import { polishGeneratedSlides } from "@/lib/deck-polish";
 import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import { enrichSlidesForImageDeck } from "@/lib/slide-image-prompts";
-import { normalizeGeneratedSlides } from "@/lib/slide-utils";
+import { normalizeGeneratedSlides, slideCountNotice } from "@/lib/slide-utils";
 import type { AISlide, GenerateSlidesRequest } from "@/types";
 
 export const runtime = "nodejs";
@@ -72,7 +72,7 @@ ChatGPT 채팅에서 이미지 슬라이드를 만들 때처럼, **각 슬라이
 - image-deck Detailed 포맷: 이미지는 표지+핵심 2~3장, 나머지는 content/chart/kpi
 - Creative 스타일: 가능한 한 image_content 비중 확대, 풀비주얼 슬라이드
 - 수치·비교가 필요하면 chart 또는 kpi 타입 사용
-- chart: chartType, chartLabels, chartValues 제공 (값은 합리적 가정 또는 상대 비율)
+- chart: chartType, chartLabels, chartValues 제공 (원문이나 추가 가이드에 있는 값만 쓴다. 값이 없으면 chart 대신 content나 comparison을 쓴다)
 - kpi: kpiCards 3~5개 (value, label, description)
 - 편집형 PPT의 imagePrompt는 항상 빈 문자열
 - chart/kpi가 아닌 슬라이드는 chartType "none", chartLabels/chartValues 빈 배열, kpiCards 빈 배열`;
@@ -291,6 +291,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "JSON 요청을 읽지 못했습니다." }, { status: 400 });
   }
 
+  // 승인한 아웃라인에서 줄을 지웠거나 덜 받았으면 그 줄 수에 맞춘다.
+  const slideCount =
+    body.approvedOutline && body.approvedOutline.length >= 2
+      ? body.approvedOutline.length
+      : body.slideCount;
   const isAIMode = body.inputMode === "ai-generate";
   const deckFormat = body.deckFormat ?? "presenter";
   const visualStyle = body.visualStyle ?? "professional";
@@ -305,7 +310,7 @@ export async function POST(request: Request) {
     `덱 포맷: ${deckFormat === "presenter" ? "Presenter Slides (텍스트 최소·비주얼 중심)" : "Detailed Deck (풍부한 bullet·문서형)"}`,
     `비주얼 스타일: ${visualStyle}`,
     `출력 방식: ${deckRenderMode === "image-deck" ? "AI 이미지 덱 (ChatGPT 이미지가 텍스트·디자인 모두 생성)" : "편집형 PPT (네이티브 텍스트·차트)"}`,
-    `슬라이드 수: 정확히 ${body.slideCount}장`,
+    `슬라이드 수: 정확히 ${slideCount}장`,
     `선택 테마: ${body.theme}`,
     `선택 폰트: ${body.font}`,
     `선택 디자인 시스템 (덱 전체에 일관 적용):\n${designDirection}`,
@@ -345,8 +350,8 @@ export async function POST(request: Request) {
 
   const maxOutputTokens =
     deckRenderMode === "image-deck"
-      ? Math.min(3600 + body.slideCount * 1100, 20000)
-      : Math.min(2400 + body.slideCount * 480, 16000);
+      ? Math.min(3600 + slideCount * 1100, 20000)
+      : Math.min(2400 + slideCount * 480, 16000);
 
   try {
     const generated = await generateStructuredText<{
@@ -367,10 +372,19 @@ export async function POST(request: Request) {
     let slides = normalizeGeneratedSlides(parsed.slides, {
       title: body.title,
       purpose: body.purpose,
-      slideCount: body.slideCount,
-      content: body.content,
       blueprintOnly: deckRenderMode === "image-deck",
     });
+    if (slides.length === 0) {
+      throw new CliAiError(
+        "invalid_output",
+        "AI가 슬라이드 내용을 보내지 않았습니다. 입력한 내용은 그대로 있으니 다시 생성해 주세요.",
+        502,
+      );
+    }
+
+    const received = slides.filter((slide) => !/ \(계속 \d+\)$/.test(slide.title)).length;
+    const notice = slideCountNotice(slideCount, received, slides.length);
+
     slides = polishGeneratedSlides(slides, {
       deckTitle: body.title,
       purpose: body.purpose,
@@ -406,6 +420,7 @@ export async function POST(request: Request) {
       model: generated.model,
       provider: generated.provider,
       deckRenderMode,
+      ...(notice ? { notice } : {}),
     });
   } catch (error) {
     const publicError = publicCliAiError(error);

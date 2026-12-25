@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// 시험용 가짜 Claude Code. 늘 로그아웃 상태로 답해 대체 생성이 실제 계정으로 넘어가지 않게 한다.
+process.stdout.write(JSON.stringify({ loggedIn: false }));
+process.exit(0);

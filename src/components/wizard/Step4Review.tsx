@@ -17,6 +17,7 @@ import { auditDeckQuality, type DeckQualityIssue } from "@/lib/deck-quality";
 import { extractTextFromSlideImage } from "@/lib/detach-slide-text-client";
 import { generateSlideImagesProgressively } from "@/lib/progressive-image-generation";
 import { persistSlideImages } from "@/lib/slide-image-store";
+import { collectSourceNumbers } from "@/lib/source-numbers";
 import { regenerateSlideWithImages } from "@/lib/regenerate-slide-client";
 import { regenerateSlideImageOnly } from "@/lib/regenerate-slide-image-client";
 import { useSlideStore } from "@/store/useSlideStore";
@@ -24,6 +25,7 @@ import { slideTypeLabels, type FactCheckResult, type OutlineSlide, type SlideTyp
 
 interface Step4ReviewProps {
   errorMessage?: string | null;
+  noticeMessage?: string | null;
   onRetryGenerate?: () => void;
   onApproveOutline?: () => void;
   onGenerateImages?: () => void;
@@ -32,6 +34,7 @@ interface Step4ReviewProps {
 
 export function Step4Review({
   errorMessage,
+  noticeMessage,
   onRetryGenerate,
   onApproveOutline,
   onGenerateImages,
@@ -113,10 +116,16 @@ export function Step4Review({
   ).length;
   const completedImageCount = slides.filter((slide) => slide.imageData).length;
   const textOverlayCount = slides.filter((slide) => slide.textOverlayMode).length;
-  const qualityAudit = useMemo(
-    () => auditDeckQuality(slides, deckRenderMode),
-    [deckRenderMode, slides],
+  const sourceNumbers = useMemo(
+    () => (content.trim() ? collectSourceNumbers([title, purpose, content].join("\n")) : null),
+    [content, purpose, title],
   );
+  const qualityAudit = useMemo(
+    () => auditDeckQuality(slides, deckRenderMode, sourceNumbers),
+    [deckRenderMode, slides, sourceNumbers],
+  );
+  const visibleIssueCount = Math.max(5, qualityAudit.numberIssueCount ?? 0);
+  const isOutlinePending = generationMode === "guide" && outline.length > 0 && !outlineApproved;
   const isOutlineReady = outline.every(
     (item) => item.title.trim().length > 0 && item.summary.trim().length > 0,
   );
@@ -553,10 +562,10 @@ export function Step4Review({
               </div>
               {qualityAudit.issues.length > 0 ? (
                 <div className="grid min-w-0 gap-2 lg:w-[48%]">
-                  {qualityAudit.issues.slice(0, 5).map(renderQualityIssue)}
-                  {qualityAudit.issues.length > 5 ? (
+                  {qualityAudit.issues.slice(0, visibleIssueCount).map(renderQualityIssue)}
+                  {qualityAudit.issues.length > visibleIssueCount ? (
                     <p className="text-xs text-ink-950/45">
-                      외 {qualityAudit.issues.length - 5}개 항목은 슬라이드별로 수정하면서 줄이면 됩니다.
+                      외 {qualityAudit.issues.length - visibleIssueCount}개 항목은 슬라이드별로 수정하면서 줄이면 됩니다.
                     </p>
                   ) : null}
                 </div>
@@ -573,6 +582,12 @@ export function Step4Review({
                 다시 생성
               </Button>
             ) : null}
+          </div>
+        ) : null}
+
+        {noticeMessage && !isGenerating ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900" role="status">
+            {noticeMessage}
           </div>
         ) : null}
 
@@ -659,7 +674,7 @@ export function Step4Review({
               </p>
             </div>
           </div>
-        ) : slides.length > 0 && selectedSlide ? (
+        ) : slides.length > 0 && selectedSlide && !isOutlinePending ? (
           <div className="grid gap-5 2xl:grid-cols-[340px_minmax(0,1fr)]">
             <SlideList
               font={font}
@@ -858,12 +873,13 @@ export function Step4Review({
               />
             </div>
           </div>
-        ) : generationMode === "guide" && outline.length > 0 && !outlineApproved ? (
+        ) : isOutlinePending ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-ember-line bg-ember-tint px-5 py-4">
               <p className="text-sm font-semibold text-ink-950">아웃라인 검토</p>
               <p className="mt-1 text-sm leading-6 text-ink-950/60">
                 타입·제목·요약을 바로 고친 뒤 승인하면 이 구조대로 슬라이드를 생성합니다.
+                {slides.length > 0 ? ` 승인하기 전까지 지금 슬라이드 ${slides.length}장은 그대로 남아 있습니다.` : ""}
               </p>
             </div>
             <ol className="space-y-2.5">

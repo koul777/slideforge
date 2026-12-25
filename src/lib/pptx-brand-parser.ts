@@ -1,8 +1,7 @@
-import JSZip from "jszip";
-
 import type { FontOption, ThemeId, VisualStyle } from "@/types";
 
 import { BUILTIN_BRAND_PRESETS, type BrandPreset } from "./brand-presets";
+import { openOfficeZip, UploadedFileError } from "./safe-zip";
 
 export interface ParsedBrandFromPptx {
   name: string;
@@ -145,11 +144,11 @@ function buildStylePrompt(colors: string[], fonts: string[], slideCount: number)
 }
 
 export async function parseBrandFromPptxBuffer(buffer: Buffer, fileName?: string): Promise<ParsedBrandFromPptx> {
-  const zip = await JSZip.loadAsync(buffer);
+  const zip = await openOfficeZip(buffer, "PPTX");
   const xmlParts: string[] = [];
   let slideCount = 0;
 
-  for (const [path, file] of Object.entries(zip.files)) {
+  for (const path of zip.paths) {
     if (path.startsWith("ppt/slides/slide") && path.endsWith(".xml") && !path.includes("_rels")) {
       slideCount += 1;
     }
@@ -160,9 +159,13 @@ export async function parseBrandFromPptxBuffer(buffer: Buffer, fileName?: string
       path.includes("slides/slide")
     ) {
       if (path.endsWith(".xml")) {
-        xmlParts.push(await file.async("string"));
+        xmlParts.push((await zip.text(path)) ?? "");
       }
     }
+  }
+
+  if (xmlParts.length === 0) {
+    throw new UploadedFileError("PPTX에서 슬라이드와 테마를 찾지 못했습니다. PowerPoint에서 다시 저장한 파일을 올려 주세요.");
   }
 
   const combined = xmlParts.join("\n");

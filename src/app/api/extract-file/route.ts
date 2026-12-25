@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { extractSourceFileText } from "@/lib/office-text-extract";
-import { validateLocalAuthRequest } from "@/lib/local-auth-security";
+import { rejectForeignRequest } from "@/lib/local-auth-security";
+import { UploadedFileError } from "@/lib/safe-zip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,10 +10,10 @@ export const dynamic = "force-dynamic";
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 export async function POST(request: Request) {
-  const localOnlyRejection = validateLocalAuthRequest(request);
+  const foreign = rejectForeignRequest(request);
 
-  if (localOnlyRejection) {
-    return NextResponse.json({ error: localOnlyRejection }, { status: 403 });
+  if (foreign) {
+    return foreign;
   }
 
   try {
@@ -36,7 +37,11 @@ export async function POST(request: Request) {
       ...extracted,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "파일 추출 실패";
+    const message = error instanceof UploadedFileError ? error.message : "파일을 읽는 중 오류가 났습니다. 다른 형식으로 저장해 다시 올려 주세요.";
+
+    if (!(error instanceof UploadedFileError)) {
+      console.error("파일 추출 오류", error);
+    }
 
     return NextResponse.json({ error: message }, { status: 422 });
   }

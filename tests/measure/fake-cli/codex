@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// 시험용 가짜 Codex CLI. 외부로 아무것도 보내지 않고, TMP 폴더의 next.json에 적힌 응답을 그대로 돌려준다.
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = process.env.TMP;
+const args = process.argv.slice(2);
+if (args.includes("login") && args.includes("status")) {
+  process.stdout.write("Logged in using ChatGPT\n");
+  process.exit(0);
+}
+if (!args.includes("exec")) process.exit(0);
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (part) => { input += part; });
+process.stdin.on("end", () => {
+  fs.writeFileSync(path.join(dir, "last-prompt.txt"), input);
+  const calls = path.join(dir, "calls.txt");
+  fs.appendFileSync(calls, "1\n");
+  const next = JSON.parse(fs.readFileSync(path.join(dir, "next.json"), "utf8"));
+  setTimeout(() => {
+    if (next.stderr) process.stderr.write(next.stderr);
+    process.stdout.write(next.raw ?? "", () => process.exit(next.exit ?? 0));
+  }, next.delayMs ?? 0);
+});

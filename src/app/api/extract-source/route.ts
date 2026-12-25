@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { YoutubeTranscript } from "youtube-transcript";
 
+import { rejectForeignRequest } from "@/lib/local-auth-security";
 import { extractYouTubeVideoId } from "@/lib/youtube";
 import { fetchWebPageText } from "@/lib/web-extract";
 
@@ -12,6 +13,12 @@ interface ExtractSourceRequest {
 }
 
 export async function POST(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   let body: ExtractSourceRequest;
 
   try {

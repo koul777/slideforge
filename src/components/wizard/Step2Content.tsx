@@ -15,6 +15,7 @@ interface ExtractFileResponse {
   text?: string;
   preview?: string;
   charCount?: number;
+  fullCharCount?: number;
   fileType?: string;
   error?: string;
 }
@@ -47,10 +48,17 @@ export function Step2Content() {
   const [extractPreview, setExtractPreview] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const [fileImportMessage, setFileImportMessage] = useState<string | null>(null);
+  const [fileImportError, setFileImportError] = useState<string | null>(null);
 
   const contentLength = content.trim().length;
   const isDirectText = inputMode === "direct-text";
   const isContentOverLimit = content.length > MAX_SOURCE_CHARS;
+
+  /** 읽어 오는 동안 사용자가 더 적었을 수 있으므로, 그때의 최신 글 뒤에 붙인다. */
+  const appendContent = (text: string) => {
+    const current = useSlideStore.getState().content.trim();
+    setContent(current ? `${current}\n\n---\n\n${text}` : text);
+  };
 
   const handleExtractYouTube = async () => {
     const url = sourceUrl.trim();
@@ -93,11 +101,8 @@ export function Step2Content() {
 
       const sourceLabel = data.sourceType === "web" ? "웹 페이지" : "YouTube";
       const header = `[${sourceLabel}: ${url}]\n\n`;
-      const nextContent = content.trim()
-        ? `${content.trim()}\n\n---\n\n${header}${extracted}`
-        : `${header}${extracted}`;
 
-      setContent(nextContent);
+      appendContent(`${header}${extracted}`);
     } catch (error) {
       setExtractError(error instanceof Error ? error.message : "YouTube 추출 실패");
     } finally {
@@ -110,57 +115,55 @@ export function Step2Content() {
       return;
     }
 
-    try {
-      setFileImportMessage(null);
-      setIsExtracting(true);
+    setFileImportMessage(null);
+    setFileImportError(null);
+    setIsExtracting(true);
 
-      const imported: ImportedSourceFile[] = [];
+    const imported: ImportedSourceFile[] = [];
+    const failed: string[] = [];
 
-      for (const file of files) {
+    // 하나를 못 읽어도 나머지 파일은 넣는다.
+    for (const file of files) {
+      try {
         const formData = new FormData();
         formData.append("file", file);
 
-        const response = await fetch("/api/extract-file", {
-          method: "POST",
-          body: formData,
-        });
+        const response = await fetch("/api/extract-file", { method: "POST", body: formData });
         const data = (await response.json()) as ExtractFileResponse;
 
         if (!response.ok || !data.text) {
-          throw new Error(`${file.name}: ${data.error || "파일 추출에 실패했습니다."}`);
+          throw new Error(data.error || "파일에서 글을 찾지 못했습니다.");
         }
 
-        imported.push({
-          file,
-          data,
-          extracted: data.text.trim(),
-        });
+        imported.push({ file, data, extracted: data.text.trim() });
+      } catch (error) {
+        const isNetworkError = error instanceof TypeError || error instanceof SyntaxError;
+        failed.push(`${file.name}: ${isNetworkError || !(error instanceof Error) ? "서버에 연결하지 못했습니다." : error.message}`);
       }
+    }
 
-      const importedText = imported
-        .map(({ file, extracted }) => `[업로드 자료: ${file.name}]\n\n${extracted}`)
-        .join("\n\n---\n\n");
-      const nextContent = content.trim()
-        ? `${content.trim()}\n\n---\n\n${importedText}`
-        : importedText;
-      const totalChars = imported.reduce(
-        (sum, item) => sum + (item.data.charCount ?? item.extracted.length),
-        0,
-      );
+    if (imported.length > 0) {
+      const totalChars = imported.reduce((sum, item) => sum + (item.data.charCount ?? item.extracted.length), 0);
       const first = imported[0];
 
-      setContent(nextContent);
+      appendContent(
+        imported.map(({ file, extracted }) => `[업로드 자료: ${file.name}]\n\n${extracted}`).join("\n\n---\n\n"),
+      );
       setExtractPreview(first.data.preview || first.extracted.slice(0, 500));
       setFileImportMessage(
         imported.length === 1
           ? `${first.file.name} · ${first.data.fileType?.toUpperCase() ?? "FILE"} · ${totalChars.toLocaleString("ko-KR")}자 추가`
           : `${imported.length.toLocaleString("ko-KR")}개 자료 · ${totalChars.toLocaleString("ko-KR")}자 추가`,
       );
-    } catch (error) {
-      setFileImportMessage(error instanceof Error ? error.message : "파일을 읽지 못했습니다.");
-    } finally {
-      setIsExtracting(false);
     }
+
+    const cut = imported
+      .filter(({ data }) => data.fullCharCount)
+      .map(({ file, data }) =>
+        `${file.name}: 글이 길어 전체 ${data.fullCharCount?.toLocaleString("ko-KR")}자 가운데 앞 ${data.charCount?.toLocaleString("ko-KR")}자만 넣었습니다. 뒷부분이 필요하면 파일을 나눠 올려 주세요.`);
+
+    setFileImportError([...(failed.length > 0 ? ["읽지 못한 파일이 있습니다.", ...failed] : []), ...cut].join("\n") || null);
+    setIsExtracting(false);
   };
 
   const sourceTextEditor = (
@@ -257,6 +260,9 @@ export function Step2Content() {
         </div>
         {extractError ? <p className="mt-2 text-sm text-red-600">{extractError}</p> : null}
         {fileImportMessage ? <p className="mt-2 text-sm text-emerald-700">{fileImportMessage}</p> : null}
+        {fileImportError ? (
+          <p className="mt-2 whitespace-pre-line text-sm text-red-600" role="alert">{fileImportError}</p>
+        ) : null}
         {extractPreview ? (
           <div className="mt-3 rounded-lg bg-paper-soft p-3">
             <p className="eyebrow text-ink-950/35">Preview</p>

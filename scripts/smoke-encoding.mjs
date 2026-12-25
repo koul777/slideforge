@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-const roots = ["src", "scripts", "e2e", "reports"];
+// reports는 로컬 작업물 폴더라 새로 받은 저장소에는 없다.
+const roots = ["src", "scripts", "e2e", "reports"].filter((root) => existsSync(root));
 const textExtensions = new Set([".ts", ".tsx", ".js", ".mjs", ".json", ".md"]);
 const skipDirs = new Set([".git", ".next", ".tmp", "node_modules", "playwright-report", "test-results"]);
 

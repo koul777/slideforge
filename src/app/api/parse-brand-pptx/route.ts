@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { rejectForeignRequest } from "@/lib/local-auth-security";
 import { parseBrandFromPptxBuffer, parsedBrandToPreset } from "@/lib/pptx-brand-parser";
+import { UploadedFileError } from "@/lib/safe-zip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,6 +10,12 @@ export const dynamic = "force-dynamic";
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export async function POST(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   try {
     const formData = await request.formData();
     const file = formData.get("file");
@@ -35,8 +43,10 @@ export async function POST(request: Request) {
       preset,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "PPTX 파싱 실패";
+    if (error instanceof UploadedFileError) {
+      return NextResponse.json({ error: error.message }, { status: 422 });
+    }
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "PPTX에서 색과 글꼴을 읽지 못했습니다." }, { status: 500 });
   }
 }

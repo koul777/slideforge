@@ -2,6 +2,8 @@
 
 import type { ExportPptxRequest, ExportSlideSize } from "@/types";
 
+import { withoutControlCharacters } from "@/lib/control-characters";
+
 import { renderSlideLayout, slideSizePresets } from "./layouts";
 import { resolvePptFont } from "./font-embed";
 import { embedFontInPptxBuffer } from "./font-zip-embed";
@@ -88,16 +90,17 @@ export function getDefaultExportFileName(title: string) {
   return sanitizePptFileName(createBaseFileName(title));
 }
 
-export async function generatePptxBuffer({
-  slides,
-  theme: themeId,
-  font,
-  title,
-  slideSize = "wide",
-  includeNotes = true,
-  embedFonts = true,
-  deckRenderMode = "editable",
-}: ExportPptxRequest) {
+export async function generatePptxBuffer(request: ExportPptxRequest) {
+  const {
+    slides,
+    theme: themeId,
+    font,
+    title,
+    slideSize = "wide",
+    includeNotes = true,
+    embedFonts = true,
+    deckRenderMode = "editable",
+  } = withoutControlCharacters(request);
   const pptx = new PptxGenJS();
   const { fontFace: resolvedFontFace } = resolvePptFont(font, embedFonts);
   const size = slideSizePresets[slideSize];
@@ -124,7 +127,6 @@ export async function generatePptxBuffer({
       theme: getPptTheme(themeId),
       fontFace: resolvedFontFace,
       size,
-      pptx,
       deckRenderMode,
     });
 

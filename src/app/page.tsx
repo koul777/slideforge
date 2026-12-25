@@ -126,6 +126,7 @@ export default function HomePage() {
 
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [generationStatus, setGenerationStatus] = useState<string | null>(null);
+  const [generationNotice, setGenerationNotice] = useState<string | null>(null);
   const [designSystem, setDesignSystem] = useState<string | undefined>(undefined);
 
   const wizardLabels = wizardStepLabels;
@@ -183,9 +184,9 @@ export default function HomePage() {
 
     try {
       setGenerationError(null);
+      setGenerationNotice(null);
       setGenerationStatus(null);
       setIsGenerating(true);
-      setOutlineApproved(false);
       setGenerationStatus("가이드 모드 — 아웃라인 생성 중...");
 
       const response = await fetch("/api/generate-outline", {
@@ -218,6 +219,7 @@ export default function HomePage() {
       }
 
       setOutline(data.outline);
+      setGenerationNotice(data.notice ?? null);
       setGenerationStatus("아웃라인을 검토한 뒤 승인해 주세요.");
     } catch (error) {
       setGenerationError(
@@ -250,12 +252,22 @@ export default function HomePage() {
       approvedOutline: approvedOutline && approvedOutline.length > 0 ? approvedOutline : undefined,
     };
 
+    if (
+      slides.length > 0 &&
+      !window.confirm(
+        `지금 있는 슬라이드 ${slides.length}장을 새로 만든 슬라이드로 바꿀까요? 직접 고친 내용은 사라집니다.`,
+      )
+    ) {
+      return;
+    }
+
     if (!(await ensureProviderAuthenticated())) {
       return;
     }
 
     try {
       setGenerationError(null);
+      setGenerationNotice(null);
       setGenerationStatus(null);
       setIsGenerating(true);
 
@@ -280,8 +292,10 @@ export default function HomePage() {
 
       // 1단계 완료: 장별 구성안을 즉시 표시. 이미지는 검토 후 별도 단계에서 병렬 생성한다.
       setSlides(data.slides);
+      setGenerationNotice(data.notice ?? null);
       setDesignSystem(data.designSystem);
-      setOutlineApproved(false);
+      // 만들기에 성공했을 때만 승인한 것으로 남긴다. 실패하거나 취소하면 아웃라인 검토 화면이 그대로 있다.
+      setOutlineApproved(Boolean(approvedOutline?.length));
 
       const needsImages = deckRenderMode === "image-deck";
 
@@ -365,20 +379,14 @@ export default function HomePage() {
 
   const handleGenerate = async () => {
     if (generationMode === "guide" && !outlineApproved) {
-      if (outline.length === 0) {
-        await handleGenerateOutline();
-        return;
-      }
+      await handleGenerateOutline();
       return;
     }
 
     await handleGenerateSlides();
   };
 
-  const handleApproveOutline = async () => {
-    setOutlineApproved(true);
-    await handleGenerateSlides(outline);
-  };
+  const handleApproveOutline = () => handleGenerateSlides(outline);
 
   let stepContent = <Step1Topic />;
 
@@ -390,6 +398,7 @@ export default function HomePage() {
     stepContent = (
       <Step4Review
         errorMessage={generationError}
+        noticeMessage={generationNotice}
         onApproveOutline={handleApproveOutline}
         onGenerateImages={deckRenderMode === "image-deck" ? handleGenerateImages : undefined}
         onRetryGenerate={handleGenerate}
@@ -411,6 +420,8 @@ export default function HomePage() {
     (slide) => deckRenderMode === "image-deck" && !slide.imageData,
   ).length;
 
+  const isOutlinePending = generationMode === "guide" && outline.length > 0 && !outlineApproved;
+
   const primaryAction =
     currentStep < maxStep ? (
       <Button disabled={!canProceed || isGenerating} onClick={nextStep} size="lg" variant="default">
@@ -424,7 +435,7 @@ export default function HomePage() {
         <span className="mr-3 h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
         {generationStatus || "생성 중..."}
       </Button>
-    ) : slides.length > 0 && pendingImageCount > 0 ? (
+    ) : slides.length > 0 && pendingImageCount > 0 && !isOutlinePending ? (
       <div className="flex items-center gap-2.5">
         <Button onClick={handleGenerate} size="lg" variant="secondary">
           프롬프트 다시 생성
@@ -434,8 +445,14 @@ export default function HomePage() {
         </Button>
       </div>
     ) : (
+      <>
+      {generationMode === "guide" && outlineApproved && outline.length > 0 && slides.length > 0 ? (
+        <Button onClick={handleGenerateOutline} size="lg" variant="secondary">
+          아웃라인 다시 생성
+        </Button>
+      ) : null}
       <Button onClick={handleGenerate} size="lg" variant="ember">
-        {generationMode === "guide" && outline.length > 0 && !outlineApproved
+        {isOutlinePending
           ? "아웃라인 다시 생성"
           : generationMode === "guide" && slides.length === 0
             ? "아웃라인 생성"
@@ -447,6 +464,7 @@ export default function HomePage() {
                 ? "슬라이드 프롬프트 생성"
                 : "슬라이드 생성"}
       </Button>
+      </>
     );
 
   return (

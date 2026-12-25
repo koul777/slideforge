@@ -27,7 +27,8 @@ function getFontPath(fileName: string) {
 
 /**
  * pptxgenjs v4는 registerFont 미지원 — OTF 존재 여부를 감지하고
- * PowerPoint가 인식할 서체 이름 + Malgun Gothic 폴백을 반환합니다.
+ * PowerPoint가 인식할 서체 이름을 반환합니다. PPTX의 글꼴 칸에는 이름 하나만 적을 수 있습니다.
+ * "Pretendard, Malgun Gothic"처럼 적으면 그런 이름의 글꼴을 찾다가 실패합니다.
  * (향후 zip 레벨 임베딩은 P2)
  */
 export function resolvePptFont(font: FontOption, embedFonts = true) {
@@ -38,7 +39,7 @@ export function resolvePptFont(font: FontOption, embedFonts = true) {
   return {
     embedded: Boolean(fontPath),
     fontPath,
-    fontFace: `${fontFace}, Malgun Gothic`,
+    fontFace,
   };
 }
 

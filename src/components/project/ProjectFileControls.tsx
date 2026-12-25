@@ -69,7 +69,13 @@ export function ProjectFileControls({ title }: ProjectFileControlsProps) {
     );
 
     downloadProjectJson(project, title || "SlideForge");
-    setMessage(includeImages ? "프로젝트 저장 완료 (이미지 포함)" : "프로젝트 저장 완료");
+    setMessage(
+      includeImages
+        ? "프로젝트 저장 완료 (이미지 포함)"
+        : store.slides.some((slide) => slide.imageData)
+          ? "프로젝트 저장 완료 (이미지는 빠졌습니다. 함께 저장하려면 '이미지 포함 저장'을 켜세요)"
+          : "프로젝트 저장 완료",
+    );
   };
 
   const handleLoadClick = () => {
@@ -84,8 +90,15 @@ export function ProjectFileControls({ title }: ProjectFileControlsProps) {
     }
 
     try {
-      const text = await file.text();
-      const project = parseProjectFile(JSON.parse(text));
+      const project = parseProjectFile(await file.text());
+
+      if (
+        hasProjectData &&
+        !window.confirm("현재 작업을 불러온 파일로 바꿀까요? 저장하지 않은 내용은 사라집니다.")
+      ) {
+        return;
+      }
+
       store.importProject(project.data);
       setMessage(`불러오기 완료 · ${project.data.slides.length}장`);
     } catch (error) {

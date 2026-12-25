@@ -124,20 +124,28 @@ function sanitizeChart(value: unknown): ChartSpec | undefined {
     return undefined;
   }
 
-  const labels = sanitizeStringArray(value.labels, 12, 500);
-  const values = Array.isArray(value.values)
-    ? value.values.filter((item): item is number => typeof item === "number" && Number.isFinite(item)).slice(0, labels.length)
-    : [];
+  const { labels, values } = value;
 
-  if (labels.length < 2 || values.length < 2) {
+  if (!Array.isArray(labels) || !Array.isArray(values)) {
+    return undefined;
+  }
+
+  // 이름과 값을 먼저 짝지은 뒤 거른다. 따로 거르면 값이 다른 이름 밑으로 밀린다.
+  const points = labels
+    .map((label, index) => ({ label: asString(label).trim().slice(0, 500), value: values[index] }))
+    .filter((point): point is { label: string; value: number } =>
+      point.label.length > 0 && typeof point.value === "number" && Number.isFinite(point.value))
+    .slice(0, 50);
+
+  if (points.length === 0) {
     return undefined;
   }
 
   return {
     chartType: asOneOf(value.chartType, ["bar", "line", "pie", "doughnut"] as const, "bar"),
-    labels: labels.slice(0, values.length),
-    values,
-    unit: typeof value.unit === "string" ? value.unit : undefined,
+    labels: points.map((point) => point.label),
+    values: points.map((point) => point.value),
+    unit: typeof value.unit === "string" ? value.unit.slice(0, 50) : undefined,
   };
 }
 
@@ -149,12 +157,12 @@ function sanitizeKpiCards(value: unknown): KpiCard[] | undefined {
   const cards = value
     .filter(isRecord)
     .map((card) => ({
-      value: asString(card.value).trim(),
-      label: asString(card.label).trim(),
-      description: asString(card.description).trim() || undefined,
+      value: asString(card.value).trim().slice(0, 200),
+      label: asString(card.label).trim().slice(0, 500),
+      description: asString(card.description).trim().slice(0, 2000) || undefined,
     }))
-    .filter((card) => card.value && card.label)
-    .slice(0, 6);
+    .filter((card) => card.value || card.label)
+    .slice(0, 20);
 
   return cards.length > 0 ? cards : undefined;
 }
@@ -215,7 +223,15 @@ export function buildProjectFile(
   };
 }
 
-export function parseProjectFile(json: unknown): SlideForgeProjectFile {
+export function parseProjectFile(text: string): SlideForgeProjectFile {
+  let json: unknown;
+
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error("파일이 중간에 끊겼거나 프로젝트 파일이 아니어서 읽지 못했습니다. 지금 작업은 그대로 두었습니다.");
+  }
+
   if (!isRecord(json)) {
     throw new Error("프로젝트 파일 형식이 올바르지 않습니다.");
   }
@@ -244,7 +260,8 @@ export function parseProjectFile(json: unknown): SlideForgeProjectFile {
       purpose: asString(data.purpose).slice(0, 4000),
       tone: asOneOf<Tone>(data.tone, ["business", "casual", "academic", "minimal"] as const, "business"),
       slideCount: sanitizeSlideCount(data.slideCount),
-      content: asString(data.content).slice(0, 200_000),
+      // 생성에 쓸 수 있는 길이(MAX_SOURCE_CHARS)보다 길어도 화면에서 줄일 수 있게 그대로 불러온다.
+      content: asString(data.content).slice(0, 5_000_000),
       sourceUrl: asString(data.sourceUrl).slice(0, 2000),
       theme: asOneOf<ThemeId>(
         data.theme,
@@ -302,9 +319,9 @@ export function sanitizeImportedSlides(slides: unknown[]): GeneratedSlide[] {
         type: asOneOf(slide.type, SLIDE_TYPES, "content"),
         title,
         subtitle: asString(slide.subtitle).trim().slice(0, 2000) || undefined,
-        bullets: sanitizeStringArray(slide.bullets, 16, 2000),
+        bullets: sanitizeStringArray(slide.bullets, 20, 2000),
         notes: asString(slide.notes).slice(0, 20_000),
-        sourceRefs: sanitizeStringArray(slide.sourceRefs, 8, 1000),
+        sourceRefs: sanitizeStringArray(slide.sourceRefs, 12, 1000),
         imagePrompt: asString(slide.imagePrompt).trim().slice(0, 30_000) || undefined,
         imageData: imageData.startsWith("data:image/") && imageData.length <= 12_000_000 ? imageData : undefined,
         textOverlayMode: asBoolean(slide.textOverlayMode) || undefined,

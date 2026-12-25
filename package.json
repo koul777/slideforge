@@ -21,6 +21,7 @@
     "smoke:preview": "node scripts/smoke-preview-render.mjs",
     "verify": "node scripts/verify.mjs",
     "integration:subscription": "node scripts/integration-subscription-cli.mjs",
+    "test:unit": "node --import ./tests/unit/hooks.mjs --test \"tests/unit/*.test.mjs\"",
     "e2e:ui": "playwright test"
   },
   "dependencies": {

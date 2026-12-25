@@ -6,8 +6,9 @@ import {
   isOneOf,
   isValidSlideCount,
   MAX_SOURCE_CHARS,
+  SLIDE_TYPES,
 } from "@/lib/ai-request-validation";
-import { generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
+import { CliAiError, generateStructuredText, publicCliAiError } from "@/lib/cli-ai";
 import { validateLocalAuthRequest } from "@/lib/local-auth-security";
 import type { GenerateOutlineRequest, OutlineSlide } from "@/types";
 
@@ -54,49 +55,32 @@ const OUTLINE_SCHEMA = {
 
 type GenerateOutlineWithProvider = GenerateOutlineRequest & { aiProvider?: unknown };
 
-function normalizeOutlineSlides(
-  outline: OutlineSlide[] | undefined,
-  slideCount: number,
-  deckTitle: string,
-): OutlineSlide[] {
-  const normalized = (outline ?? []).slice(0, slideCount).map((item, index) => ({
-    slideNumber: index + 1,
-    type: item.type,
-    title: item.title.trim() || `${deckTitle} 핵심 메시지 ${index + 1}`,
-    summary:
-      item.summary.trim() ||
-      "이 장에서 다룰 핵심 주장, 근거, 실행 시사점을 3~5문장으로 정리합니다.",
-  }));
+/** 받은 줄만 정리한다. 모자란 줄을 지어내지 않고, 모자란다는 사실은 notice로 알린다. */
+function normalizeOutlineSlides(outline: unknown, deckTitle: string): OutlineSlide[] {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const rows = (Array.isArray(outline) ? outline : [])
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .filter((item) => text(item.title) || text(item.summary))
+    .slice(0, 30);
 
-  while (normalized.length < slideCount) {
-    const slideNumber = normalized.length + 1;
-    normalized.push({
-      slideNumber,
-      type: slideNumber === slideCount ? "summary" : "content",
-      title:
-        slideNumber === slideCount
-          ? `${deckTitle}의 결론과 다음 액션을 정리한다`
-          : `${deckTitle}의 추가 근거를 구조화한다`,
-      summary:
-        "앞선 흐름에서 빠진 근거, 실행 조건, 검증 필요 사항을 보완합니다.",
-    });
-  }
+  return rows.map((item, index) => {
+    const summary = text(item.summary);
+    const title = text(item.title) || (index === 0 ? deckTitle : summary.split(/(?<=[.!?])\s/)[0]).slice(0, 80);
 
-  if (normalized[0]) {
-    normalized[0] = {
-      ...normalized[0],
-      type: "title",
+    return {
+      slideNumber: index + 1,
+      type:
+        index === 0
+          ? "title"
+          : index === rows.length - 1
+            ? "summary"
+            : isOneOf(item.type, SLIDE_TYPES)
+              ? item.type
+              : "content",
+      title,
+      summary: summary || title,
     };
-  }
-
-  if (normalized.length > 1) {
-    normalized[normalized.length - 1] = {
-      ...normalized[normalized.length - 1],
-      type: "summary",
-    };
-  }
-
-  return normalized;
+  });
 }
 
 function isValidBody(body: unknown): body is GenerateOutlineWithProvider {
@@ -217,10 +201,24 @@ export async function POST(request: Request) {
       timeoutMs: 180_000,
       maxOutputBytes: 512 * 1024,
     });
-    const outline = normalizeOutlineSlides(generated.data.outline, body.slideCount, body.title);
+    const outline = normalizeOutlineSlides(generated.data.outline, body.title);
+
+    if (outline.length < 2) {
+      throw new CliAiError(
+        "invalid_output",
+        "AI가 아웃라인을 보내지 않았습니다. 입력한 내용은 그대로 있으니 다시 생성해 주세요.",
+        502,
+      );
+    }
+
+    const notice =
+      outline.length === body.slideCount
+        ? undefined
+        : `요청은 ${body.slideCount}장인데 ${outline.length}장 분량을 받았습니다. 승인하면 이 ${outline.length}장으로 만듭니다.`;
 
     return NextResponse.json({
       outline,
+      ...(notice ? { notice } : {}),
       model: generated.model,
       provider: generated.provider,
     });

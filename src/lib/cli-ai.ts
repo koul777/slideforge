@@ -10,6 +10,7 @@ import {
   spawnVisibleCli,
   type LocatedCli,
 } from "@/lib/cli-process";
+import { parseModelJson } from "@/lib/tolerant-json";
 
 export type CliAiProvider = "codex" | "claude-code";
 
@@ -282,38 +283,36 @@ function safeCliDiagnostic(value: string) {
     .slice(0, 1200);
 }
 
-function parseJsonObject(value: string): Record<string, unknown> {
-  const withoutAnsi = stripAnsi(value).trim();
-  const withoutFence = withoutAnsi
+function parseJsonObject(value: string, listKey?: string): Record<string, unknown> {
+  const withoutFence = stripAnsi(value)
+    .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/```\s*$/i, "")
     .trim();
+  const parsed = parseModelJson(withoutFence, listKey);
 
-  const candidates = [withoutFence];
-  const start = withoutFence.indexOf("{");
-  const end = withoutFence.lastIndexOf("}");
-
-  if (start >= 0 && end > start) {
-    candidates.push(withoutFence.slice(start, end + 1));
-  }
-
-  for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate) as unknown;
-
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Try the next bounded candidate.
-    }
+  if (parsed) {
+    return parsed;
   }
 
   throw new CliAiError(
     "invalid_output",
-    "CLI가 유효한 구조화 JSON을 반환하지 않았습니다.",
+    "AI가 보낸 응답을 읽지 못했습니다. 입력한 내용은 그대로 있으니 다시 생성해 주세요.",
     502,
   );
+}
+
+/** 응답 형식에서 목록이 들어가는 이름(slides, outline). 목록만 온 응답을 감쌀 때 쓴다. */
+function listKeyOf(schema: Record<string, unknown>) {
+  const properties = schema.properties;
+
+  if (!properties || typeof properties !== "object") {
+    return undefined;
+  }
+
+  return Object.entries(properties as Record<string, { type?: unknown }>).find(
+    ([, property]) => property?.type === "array",
+  )?.[0];
 }
 
 function stringField(
@@ -575,20 +574,23 @@ function unwrapSchema(schema: StructuredOutputSchema) {
 }
 
 function buildPrompt(instructions: string, input: string) {
+  // 올린 자료 안에 구분 태그가 들어 있으면 그 뒤가 지시문으로 읽힐 수 있다.
+  const safeInput = input.replace(/<(?=\s*\/?\s*(?:system_instructions|user_request)\b)/gi, "&lt;");
+
   return [
     "<system_instructions>",
     instructions,
     "</system_instructions>",
     "",
     "<user_request>",
-    input,
+    safeInput,
     "</user_request>",
     "",
     "Return exactly one JSON object matching the supplied output schema.",
   ].join("\n");
 }
 
-function extractClaudeStructuredOutput(stdout: string) {
+function extractClaudeStructuredOutput(stdout: string, listKey?: string) {
   const envelope = parseJsonObject(stdout);
 
   if (envelope.is_error === true) {
@@ -606,11 +608,11 @@ function extractClaudeStructuredOutput(stdout: string) {
   }
 
   if (typeof structured === "string") {
-    return parseJsonObject(structured);
+    return parseJsonObject(structured, listKey);
   }
 
   if (typeof envelope.result === "string") {
-    return parseJsonObject(envelope.result);
+    return parseJsonObject(envelope.result, listKey);
   }
 
   if (
@@ -769,8 +771,8 @@ async function runProviderGeneration<T>({
 
     const data =
       provider === "claude-code"
-        ? extractClaudeStructuredOutput(result.stdout)
-        : parseJsonObject(result.stdout);
+        ? extractClaudeStructuredOutput(result.stdout, listKeyOf(schema))
+        : parseJsonObject(result.stdout, listKeyOf(schema));
 
     return {
       data: data as T,
@@ -851,7 +853,11 @@ export async function generateStructuredText<T>({
       if (index > 0) {
         throw new CliAiError(
           "cli_failed",
-          `${providerLabel(providersToTry[0])} 생성이 실패했고, 대체 제공자 ${providerLabel(current)}도 사용할 수 없습니다. 두 CLI의 구독 로그인과 네트워크(API 서버) 연결을 확인해 주세요.`,
+          `${
+            primaryError instanceof CliAiError
+              ? primaryError.message
+              : `${providerLabel(providersToTry[0])} 생성이 실패했습니다.`
+          } 대신 쓸 ${providerLabel(current)}도 사용할 수 없습니다. 구독 로그인과 네트워크 연결을 확인해 주세요.`,
           primaryError instanceof CliAiError ? primaryError.httpStatus : 502,
         );
       }

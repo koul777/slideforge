@@ -61,6 +61,7 @@ interface SlideStore extends SlideWizardData {
     updates: Partial<Omit<GeneratedSlide, "id" | "slideNumber">>,
   ) => void;
   replaceSlide: (slide: GeneratedSlide) => void;
+  mergeSlideImages: (images: Map<string, string>) => void;
   deleteSlide: (slideId: string) => void;
   reorderSlides: (activeId: string, overId: string) => void;
   importProject: (data: SlideForgeProjectFile["data"]) => void;
@@ -109,10 +110,10 @@ const initialState: SlideWizardData = {
 clearLegacyPersistentStorage();
 
 function resequenceSlides(slides: GeneratedSlide[]) {
-  return slides.map((slide, index) => ({
-    ...slide,
-    slideNumber: index + 1,
-  }));
+  // 번호가 그대로면 같은 객체를 돌려주어, 한 장을 고칠 때 나머지 미리보기를 다시 그리지 않게 한다.
+  return slides.map((slide, index) =>
+    slide.slideNumber === index + 1 ? slide : { ...slide, slideNumber: index + 1 },
+  );
 }
 
 function clampIndex(index: number, length: number) {
@@ -204,6 +205,12 @@ export const useSlideStore = create<SlideStore>()(
         set((state) => ({
           slides: resequenceSlides(
             state.slides.map((item) => (item.id === slide.id ? slide : item)),
+          ),
+        })),
+      mergeSlideImages: (images) =>
+        set((state) => ({
+          slides: state.slides.map((slide) =>
+            !slide.imageData && images.has(slide.id) ? { ...slide, imageData: images.get(slide.id) } : slide,
           ),
         })),
       deleteSlide: (slideId) =>
@@ -352,7 +359,8 @@ export const useSlideStore = create<SlideStore>()(
           deckRenderMode: data.deckRenderMode ?? "editable",
           stylePrompt: data.stylePrompt,
           outline: data.outline ?? [],
-          outlineApproved: data.outlineApproved ?? false,
+          // 슬라이드까지 만든 파일이면 그 아웃라인은 이미 승인한 것으로 본다.
+          outlineApproved: (data.slides.length > 0 && (data.outline?.length ?? 0) > 0) || (data.outlineApproved ?? false),
           slides: sanitizeImportedSlides(data.slides),
           selectedSlideIndex: clampIndex(data.selectedSlideIndex ?? 0, data.slides.length),
         })),

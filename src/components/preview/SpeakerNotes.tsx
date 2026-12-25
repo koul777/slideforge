@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { useEffect, useState } from "react";
+
 import { Textarea } from "@/components/ui/textarea";
 import type { GeneratedSlide } from "@/types";
 
@@ -15,7 +17,32 @@ function parseSourceRefs(value: string) {
     .split(/\r?\n/)
     .map((item) => item.trim())
     .filter(Boolean)
-    .slice(0, 8);
+    .slice(0, 12);
+}
+
+/** 입력하는 동안에는 띄어쓰기와 빈 줄을 그대로 두고, 저장할 때만 정리한다. */
+function SourceRefsInput({ refs, onChange }: { refs: string[]; onChange: (refs: string[]) => void }) {
+  const saved = refs.join("\n");
+  const [draft, setDraft] = useState(saved);
+
+  useEffect(() => {
+    setDraft((current) => (parseSourceRefs(current).join("\n") === saved ? current : saved));
+  }, [saved]);
+
+  return (
+    <Textarea
+      aria-label="출처"
+      className="min-h-[76px] border-sky-100 bg-sky-50/70 text-xs leading-5 text-sky-900"
+      onBlur={() => setDraft(saved)}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        onChange(parseSourceRefs(event.target.value));
+      }}
+      placeholder="파일명, 원문 섹션, URL, 표 이름을 한 줄에 하나씩 적으세요."
+      rows={3}
+      value={draft}
+    />
+  );
 }
 
 export function SpeakerNotes({
@@ -59,12 +86,10 @@ export function SpeakerNotes({
       {editable && onUpdateSourceRefs ? (
         <div className="mt-4 space-y-2">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Source refs</p>
-          <Textarea
-            className="min-h-[76px] border-sky-100 bg-sky-50/70 text-xs leading-5 text-sky-900"
-            onChange={(event) => onUpdateSourceRefs(slide.id, parseSourceRefs(event.target.value))}
-            placeholder="파일명, 원문 섹션, URL, 표 이름을 한 줄에 하나씩 적으세요."
-            rows={3}
-            value={(slide.sourceRefs ?? []).join("\n")}
+          <SourceRefsInput
+            key={slide.id}
+            onChange={(refs) => onUpdateSourceRefs(slide.id, refs)}
+            refs={slide.sourceRefs ?? []}
           />
         </div>
       ) : slide.sourceRefs?.length ? (

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isBoundedString, isOneOf, isRecord, isSafeSlideInput } from "@/lib/ai-request-validation";
+import { rejectForeignRequest } from "@/lib/local-auth-security";
 import { generatePdfBuffer, getDefaultPdfFileName } from "@/lib/pdf/generator";
 import { sanitizePptFileName } from "@/lib/pptx/generator";
 import type { ExportPptxRequest } from "@/types";
@@ -46,6 +47,12 @@ function sanitizePdfFileName(fileName: string) {
 }
 
 export async function POST(request: Request) {
+  const foreign = rejectForeignRequest(request);
+
+  if (foreign) {
+    return foreign;
+  }
+
   let body: ExportPptxRequest;
 
   try {
