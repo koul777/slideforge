@@ -52,8 +52,8 @@ export function getChartRange(values: number[]) {
   return { min: Math.min(...finiteValues, 0), max: Math.max(...finiteValues, 0) };
 }
 
+const chartNumberFormat = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 });
+
 export function formatChartValue(value: number, unit?: string) {
-  return `${new Intl.NumberFormat("ko-KR", {
-    maximumFractionDigits: 3,
-  }).format(value)}${unit ?? ""}`;
+  return `${chartNumberFormat.format(value)}${unit ?? ""}`;
 }

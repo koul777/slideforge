@@ -2,6 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { fitFontSize, LINE_HEIGHT, measureText, textHeight, wrapText } from "../../src/lib/text-fit.ts";
+import { formatChartValue } from "../../src/lib/slide-design-quality.ts";
+
+test("긴 낱말의 기본 줄바꿈은 같은 폭을 외부에서 잰 결과와 같다", () => {
+  const measured = (...args) => measureText(...args);
+  for (const word of ["가😀1.23Wi:".repeat(35), "앞\t가\u00a0가\t뒤   끝", "01가\nA\n"]) {
+    for (const width of [1, 6.4, 10, 32, 99.9, 400]) {
+      assert.deepEqual(wrapText(word, 10, width), wrapText(word, 10, width, false, measured));
+    }
+  }
+  assert.equal(wrapText("가".repeat(30000), 12, 120).length, 3000);
+});
+
+test("차트 값은 소수 자릿수와 개별 단위를 지킨다", () => {
+  assert.equal(formatChartValue(1234.56789, "원"), "1,234.568원");
+  assert.equal(formatChartValue(-3.5, "%"), "-3.5%");
+  assert.equal(formatChartValue(0), "0");
+});
 
 test("띄어쓰기에서 줄을 바꾸고 글자를 잃지 않는다", () => {
   const text = "정산 지연의 78%는 증빙 서류 누락에서 시작되며, 담당자가 바뀐 부서에서 더 자주 나타났다";

@@ -17,13 +17,15 @@ const DIGIT_WIDTH = 0.64;
 
 export type MeasureText = (text: string, size: number, bold: boolean) => number;
 
+function characterWidth(char: string) {
+  if (char >= "0" && char <= "9") return DIGIT_WIDTH;
+  return WIDTHS[char] ?? (char.codePointAt(0)! < 0x250 ? 0.63 : 1);
+}
+
 export const measureText: MeasureText = (text, size) => {
   let em = 0;
 
-  for (const char of text) {
-    if (char >= "0" && char <= "9") em += DIGIT_WIDTH;
-    else em += WIDTHS[char] ?? (char.codePointAt(0)! < 0x250 ? 0.63 : 1);
-  }
+  for (const char of text) em += characterWidth(char);
 
   return em * size;
 };
@@ -36,7 +38,27 @@ export function wrapText(
   bold = false,
   measure: MeasureText = measureText,
 ): string[] {
-  const fits = (value: string) => measure(value.trimEnd(), size, bold) <= width;
+  return wrapMeasured(text, size, width, bold, measure);
+}
+
+function wrapMeasured(
+  text: string,
+  size: number,
+  width: number,
+  bold: boolean,
+  measure: MeasureText,
+  widths?: Map<string, number>,
+): string[] {
+  const fits = (value: string) => {
+    const trimmed = value.trimEnd();
+    if (!widths) return measure(trimmed, size, bold) <= width;
+    let em = widths.get(trimmed);
+    if (em === undefined) {
+      em = measureText(trimmed, 1, bold);
+      widths.set(trimmed, em);
+    }
+    return em * size <= width;
+  };
 
   return text.split(/\r?\n/).flatMap((paragraph) => {
     const lines: string[] = [];
@@ -50,6 +72,28 @@ export function wrapText(
 
       if (line.trim()) lines.push(line.trimEnd());
       line = word;
+
+      // 기본 폭은 글자별로 더할 수 있어 긴 주소도 한 번만 훑는다.
+      // PDF 실측 함수는 글자 조합에 따라 폭이 달라지므로 아래의 원래 측정 방식을 쓴다.
+      if (measure === measureText && size >= 0 && width >= 0) {
+        if (fits(word)) continue;
+        line = "";
+        let em = 0;
+        let visible = 0;
+        for (const char of word) {
+          const advance = characterWidth(char);
+          const space = !char.trim();
+          if (line && (space ? visible : em + advance) * size > width) {
+            lines.push(line);
+            line = "";
+            em = visible = 0;
+          }
+          line += char;
+          em += advance;
+          if (!space) visible = em;
+        }
+        continue;
+      }
 
       while (!fits(line)) {
         const chars = [...line];
@@ -87,8 +131,10 @@ interface FitOptions {
 
 /** 칸에 들어가는 가장 큰 글자 크기. min에서도 넘치면 6포인트까지 더 줄인다. */
 export function fitFontSize(text: string, { width, height, max, min, bold = false, maxLines, lineHeight = LINE_HEIGHT }: FitOptions) {
+  // 같은 칸에서 글자 크기를 바꿔 볼 때만 기본 글꼴의 상대 폭을 재사용한다.
+  const widths = new Map<string, number>();
   const ok = (size: number, lineLimit?: number) => {
-    const lines = wrapText(text, size, width, bold).length;
+    const lines = wrapMeasured(text, size, width, bold, measureText, widths).length;
     return lines * size * lineHeight <= height && (!lineLimit || lines <= lineLimit);
   };
 
